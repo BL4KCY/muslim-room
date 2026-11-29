@@ -19,6 +19,6 @@ def verify_password(plain_password: str, hashed_password: str) -> bool:
 
 def create_access_token(pyload: dict) -> Token:
   settings = get_settings()
-  expire = datetime.now(UTC) + timedelta(minutes=settings.access_token_expaire_mintutes)
+  expire = datetime.now(UTC) + timedelta(minutes=settings.access_token_expire_minutes)
   pyload.update({"exp": expire})
   return jwt.encode(pyload, settings.secret_key.get_secret_value(), settings.algorithm)
