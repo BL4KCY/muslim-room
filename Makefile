@@ -12,3 +12,7 @@ up:
 
 down:
 	@docker compose down
+
+reset-db:
+	@rm -f dev.db && uv run alembic upgrade head && touch app/db/database.py
+	@echo "✅ dev.db recreated and server reloaded"

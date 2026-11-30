@@ -15,7 +15,11 @@ import {
   maskEmailMobile,
   setMobileAuthToken,
   buildMobileHeaders,
+  getMobileApiBaseUrl,
+  extractMobileApiError,
+  loginMobile,
 } from '../services/api';
+import { VerifyEmailScreen } from './VerifyEmailScreen';
 import {
   MobileLanguage,
   MOBILE_TRANSLATIONS,
@@ -43,17 +47,37 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   const t = MOBILE_TRANSLATIONS[lang];
   const [isSignup, setIsSignup] = useState(false);
   const [fullName, setFullName] = useState('');
+  const [username, setUsername] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [pendingVerification, setPendingVerification] = useState<{
+    userId: number;
+    username: string;
+    maskedEmail: string;
+  } | null>(null);
 
   const handleSubmit = async () => {
     setErrorMessage(null);
-    const trimmedUsername = fullName.trim();
+    const trimmedFullName = fullName.trim().replace(/\s+/g, ' ');
+    const trimmedUsername = username.trim();
     const trimmedEmail = email.trim();
 
-    if (!trimmedUsername) {
+    if (isSignup) {
+      if (!/^[a-zA-Z]{2,30}(?:[ '-][a-zA-Z]{2,30}){1,4}$/.test(trimmedFullName)) {
+        setErrorMessage(t.invalidFullNameError);
+        return;
+      }
+      if (!/^[a-zA-Z][a-zA-Z0-9_]{2,19}$/.test(trimmedUsername)) {
+        setErrorMessage(t.invalidUsernameError);
+        return;
+      }
+      if (!trimmedEmail || !trimmedEmail.includes('@')) {
+        setErrorMessage(t.invalidEmailError);
+        return;
+      }
+    } else if (!trimmedUsername) {
       setErrorMessage(
         lang === 'ar'
           ? 'يرجى إدخال اسم المستخدم.'
@@ -62,33 +86,19 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
       return;
     }
 
-    if (isSignup && (!trimmedEmail || !trimmedEmail.includes('@'))) {
-      setErrorMessage(t.invalidEmailError);
-      return;
-    }
-
     if (password.length < 8 || password.length > 128) {
       setErrorMessage(t.shortPasswordError);
       return;
     }
 
-    const rawBaseUrl = (
-      process.env.EXPO_PUBLIC_API_URL ||
-      (Platform.OS === 'android'
-        ? 'http://10.0.2.2:8000'
-        : 'http://127.0.0.1:8000')
-    ).replace(/\/+$/, '');
-    const apiBaseUrl = rawBaseUrl.endsWith('/api/v1')
-      ? rawBaseUrl
-      : `${rawBaseUrl}/api/v1`;
-
     setIsSubmitting(true);
     try {
       if (isSignup) {
-        const regRes = await fetch(`${apiBaseUrl}/auth/register`, {
+        const regRes = await fetch(`${getMobileApiBaseUrl()}/auth/register`, {
           method: 'POST',
           headers: buildMobileHeaders(),
           body: JSON.stringify({
+            fullname: trimmedFullName,
             username: trimmedUsername,
             email: trimmedEmail,
             password,
@@ -96,57 +106,24 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
         });
         const regData = await regRes.json().catch(() => null);
         if (!regRes.ok) {
-          const detail =
-            typeof regData?.detail === 'string'
-              ? regData.detail
-              : Array.isArray(regData?.detail) && regData.detail[0]?.msg
-                ? regData.detail[0].msg
-                : `Registration failed (HTTP ${regRes.status})`;
-          throw new Error(detail);
+          throw new Error(
+            extractMobileApiError(regData, `Registration failed (HTTP ${regRes.status})`)
+          );
         }
+        const userId = Number(regData?.user_id);
+        if (!Number.isInteger(userId) || userId <= 0) {
+          throw new Error('Registration succeeded but no user ID was returned.');
+        }
+        // Account created but unverified: go to the email verification screen.
+        setPendingVerification({
+          userId,
+          username: trimmedUsername,
+          maskedEmail: maskEmailMobile(trimmedEmail),
+        });
+        return;
       }
 
-      const formBody = new URLSearchParams();
-      formBody.append('username', trimmedUsername);
-      formBody.append('password', password);
-
-      const tokenRes = await fetch(`${apiBaseUrl}/auth/token`, {
-        method: 'POST',
-        headers: {
-          ...buildMobileHeaders(),
-          'Content-Type': 'application/x-www-form-urlencoded',
-        },
-        body: formBody.toString(),
-      });
-      const tokenData = await tokenRes.json().catch(() => null);
-      if (!tokenRes.ok) {
-        const detail =
-          typeof tokenData?.detail === 'string'
-            ? tokenData.detail
-            : `Login failed (HTTP ${tokenRes.status})`;
-        throw new Error(detail);
-      }
-
-      setMobileAuthToken(tokenData.access_token);
-
-      const meRes = await fetch(`${apiBaseUrl}/users/me`, {
-        method: 'GET',
-        headers: buildMobileHeaders(),
-      });
-      const currentUser = await meRes.json().catch(() => null);
-      if (!meRes.ok || !currentUser) {
-        throw new Error(
-          typeof currentUser?.detail === 'string'
-            ? currentUser.detail
-            : `Failed to fetch user profile (HTTP ${meRes.status})`
-        );
-      }
-
-      onLoginSuccess({
-        id: String(currentUser.id),
-        displayName: currentUser.username,
-        maskedEmail: maskEmailMobile(currentUser.email),
-      });
+      await completeLogin(trimmedUsername, password);
     } catch (err) {
       const msg =
         err instanceof Error
@@ -158,6 +135,29 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     }
   };
 
+  const completeLogin = async (username: string, pwd: string) => {
+    const currentUser = await loginMobile(username, pwd);
+    onLoginSuccess({
+      id: String(currentUser.id),
+      displayName: currentUser.username,
+      maskedEmail: maskEmailMobile(currentUser.email),
+    });
+  };
+
+  const handleVerified = async () => {
+    if (!pendingVerification) return;
+    try {
+      await completeLogin(pendingVerification.username, password);
+      setPassword('');
+    } catch {
+      // Email is verified; fall back to the sign-in form.
+      setPendingVerification(null);
+      setIsSignup(false);
+      setPassword('');
+      setErrorMessage(t.verifyLoginFailed);
+    }
+  };
+
   const handleGoogleLogin = () => {
     setMobileAuthToken('rn-google-oauth-jwt');
     onLoginSuccess({
@@ -166,6 +166,23 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
       maskedEmail: maskEmailMobile(email || 'ziad@gmail.com'),
     });
   };
+
+  if (pendingVerification) {
+    return (
+      <VerifyEmailScreen
+        lang={lang}
+        userId={pendingVerification.userId}
+        maskedEmail={pendingVerification.maskedEmail}
+        onToggleLang={onToggleLang}
+        onVerified={handleVerified}
+        onBack={() => {
+          setPendingVerification(null);
+          setIsSignup(true);
+          setErrorMessage(null);
+        }}
+      />
+    );
+  }
 
   return (
     <KeyboardAvoidingView
@@ -210,15 +227,30 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
 
         {/* Center: Clean Flat Input Fields with Breathing Room */}
         <View style={styles.formSection}>
+          {isSignup && (
+            <View style={styles.inputWrap}>
+              <TextInput
+                style={[styles.input, t.isRtl && styles.rtlInput]}
+                value={fullName}
+                onChangeText={setFullName}
+                autoCapitalize="words"
+                placeholder={t.nameLabel}
+                placeholderTextColor="#6B857B"
+                maxLength={60}
+              />
+            </View>
+          )}
+
           <View style={styles.inputWrap}>
             <TextInput
               style={[styles.input, t.isRtl && styles.rtlInput]}
-              value={fullName}
-              onChangeText={setFullName}
+              value={username}
+              onChangeText={setUsername}
               autoCapitalize="none"
-              placeholder={t.nameLabel}
+              autoCorrect={false}
+              placeholder={t.usernameLabel}
               placeholderTextColor="#6B857B"
-              maxLength={60}
+              maxLength={20}
             />
           </View>
 
