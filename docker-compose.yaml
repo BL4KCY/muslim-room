@@ -34,3 +34,4 @@ services:
       resources:
         limits:
           memory: 500M
+          
