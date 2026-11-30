@@ -1,9 +1,11 @@
 from typing import Annotated
 
 from fastapi import APIRouter, Security
+from redis_fastapi import AsyncRedisDep
 
+from app.dependences import SessionDep
 from app.modules.users.schema import UserResponse
-from app.modules.users.service import get_current_user
+from app.modules.users.service import get_current_user, verify_email_code
 
 router = APIRouter(prefix="/users", tags=["users"])
 
@@ -20,11 +22,9 @@ def my_profile(
 ) -> UserResponse:
   return current_user
 
-
-@router.get("/users/me/items/")
-async def read_own_items(
-  current_user: Annotated[
-    UserResponse, Security(get_current_active_user, scopes=["items"])
-  ],
+@router.get("/{user_id}/verify")
+async def verify_email(
+  user_id: int, code: str, session: SessionDep, redis: AsyncRedisDep
 ):
-  return [{"item_id": "Foo", "owner": current_user.username}]
+  await verify_email_code(user_id, code, session, redis)
+  return {"message": f"User {user_id} verified successfully"}

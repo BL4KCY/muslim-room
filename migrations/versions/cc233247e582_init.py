@@ -1,8 +1,8 @@
 """init
 
-Revision ID: 0aa8ceb486fe
+Revision ID: cc233247e582
 Revises: 
-Create Date: 2026-11-24 05:10:09.018639
+Create Date: 2026-11-29 07:56:03.373419
 
 """
 from typing import Sequence, Union
@@ -13,7 +13,7 @@ import sqlmodel
 
 
 # revision identifiers, used by Alembic.
-revision: str = '0aa8ceb486fe'
+revision: str = 'cc233247e582'
 down_revision: Union[str, Sequence[str], None] = None
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
