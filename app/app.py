@@ -1,30 +1,55 @@
+from contextlib import asynccontextmanager
+
+import resend
 from fastapi import FastAPI
-from contextlib import contextmanager
+from redis_fastapi import FastAPIRedis, get_settings
+from starlette.middleware.sessions import SessionMiddleware
+
 from app.api.router import router as api_router
-from app.db.database import create_db_and_tables
-from app.core.config import get_settings
+from app.core.config import get_settings as get_app_settings
 
-def lifespan(app: FastAPI):
+app_settings = get_app_settings()
 
-	#Startup
-	create_db_and_tables()
+redis_setting = get_settings()
+redis_setting.prefix = app_settings.redis_prefix
+redis_setting.url = app_settings.redis_url
+redis_setting.default_ttl = app_settings.redis_default_ttl
+redis_setting.max_connections = app_settings.redis_max_connections
 
-	yield
-	#Shutdown
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+  _ = _app
+  # Startup
+  ## resend
+  resend.api_key = app_settings.smtp_resend_apikey
+
+  yield
+  # Shutdown
+
 
 def create_app():
-	settings = get_settings()
+  
+  app = FastAPI(
+    title=app_settings.app_name,
+    version=app_settings.app_version,
+    docs_url="/docs" if app_settings.debug else None,
+    redoc_url="/redoc" if app_settings.debug else None,
+    lifespan=lifespan,
+  )
 
-	app = FastAPI(
-		title=settings.app_name,
-		version=settings.app_version,
-		docs_url= "/docs" if settings.debug else None,
-		redoc_url= "/redoc" if settings.debug else None,
-		lifespan=lifespan,
-	)
+  FastAPIRedis(app).lifespan().caching()
 
-	app.include_router(api_router)
+  app.add_middleware(
+    SessionMiddleware,
+    secret_key=app_settings.session_secret,
+    same_site="lax",
+    https_only=False,  # False for local develepment
+  )
 
-	return app
+  app.include_router(api_router)
+
+  return app
+
 
 app = create_app()

@@ -1,8 +1,14 @@
+CERT="app/certs/cert.pem"
+KEY="app/certs/key.pem"
+
 dev:
 	@uv run fastapi dev app/app.py --host 0.0.0.0 --port 8000
 
-db:
+devs:
+	@FASTAPI_ENV=development uv run uvicorn main:app --reload --ssl-keyfile=${KEY} --ssl-certfile=${CERT}
+
+up:
 	@docker compose up -d
 
-fclean:
-	@rm database.db
+down:
+	@docker compose down

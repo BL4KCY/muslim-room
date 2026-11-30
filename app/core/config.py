@@ -1,45 +1,63 @@
+from datetime import timedelta
 from functools import lru_cache
-from pydantic_settings import BaseSettings, SettingsConfigDict
+
 from pydantic import SecretStr
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
 
 class Settings(BaseSettings):
-	model_config = SettingsConfigDict(
-		env_file=".env",
-		env_file_encoding="utf-8",
-		case_sensitive=False,
-	)
+  model_config = SettingsConfigDict(
+    env_file=".env",
+    env_file_encoding="utf-8",
+    case_sensitive=False,
+    extra="ignore",
+  )
 
-	#Application
-	app_name: str = "Muslim Room"
-	app_version: str = "1.0.0"
-	debug: bool = True
-	enviroment: str = "production"
+  # Application
+  app_name: str = "Muslim Room"
+  app_version: str = "1.0.0"
+  debug: bool = True
+  environment: str = "development"
+  session_secret: str
+  host: str = "localhost"
+  port: int = 8000
 
-	#Database
-	database_url: str = "postgresql://postgres:example@localhost:5432/postgres"
-	# database_pool_size: int = 20
-	# database_max_overflow: int = 10
+  # Database
+  database_url: str
+  # database_pool_size: int = 20
+  # database_max_overflow: int = 10
 
-	#Authentication
-	secret_key: SecretStr
-	algorithm: str = "HS256"
-	access_token_expaire_mintutes: int = 30
-	refresh_token_expaire_days: int  = 7
+  # Authentication
+  secret_key: SecretStr
+  algorithm: str = "HS256"
+  access_token_expire_minutes: int = 30
+  refresh_token_expire_days: int = 7
 
-	# External Services
-	redis_url: str = "redis://localhost:6379/0"
-	smtp_host: str = "localhost"
-	smtp_port: int = 587
+  google_client_id: str
+  google_client_secret: str
+  google_redirect_uri: str
 
-	#CORS
-	allowed_origins: list[str] = ["http://localhost:8000"]
+  # External Services
+  redis_url: str
+  redis_prefix: str = "muslim_room_"
+  redis_default_ttl: int = 60
+  redis_max_connections: int = 20
 
-	@property
-	def async_database_url(self):
-		return self.database_url.replace(
-					"postgresql://", "postgresql+asyncpg://"
-		)
+  # SMTP
+  smtp_resend_apikey: str
+
+  ## email verification
+  verification_code_expiration_time: timedelta = timedelta(minutes=15)
+  support_email: str = "muslim-room@example.com"
+
+  # CORS
+  allowed_origins: list[str] = ["http://localhost:8000"]
+
+  @property
+  def async_database_url(self):
+    return self.database_url.replace("postgresql://", "postgresql+asyncpg://")
+
 
 @lru_cache
 def get_settings() -> Settings:
-	return Settings()
+  return Settings()
