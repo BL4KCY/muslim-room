@@ -1,4 +1,4 @@
-from pydantic import BaseModel, ConfigDict, EmailStr
+from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
 from app.modules.users.types import FullName, JoinMethod, Username
 
@@ -52,3 +52,14 @@ class VerificationRequest(BaseModel):
   model_config = ConfigDict(json_schema_extra={"examples": [{"code": "12345678"}]})
 
   code: str
+
+
+class PasswordChangeRequest(BaseModel):
+  model_config = ConfigDict(
+    json_schema_extra={
+      "examples": [{"old_password": "secret", "new_password": "newsecret"}]
+    }
+  )
+
+  old_password: str = Field(min_length=1)
+  new_password: str = Field(min_length=1)
