@@ -1,4 +1,7 @@
-import resend
+import asyncio
+import smtplib
+from email.message import EmailMessage
+
 from jinja2 import Environment, FileSystemLoader
 from pydantic import EmailStr
 
@@ -26,16 +29,30 @@ def render_verification_email(
   )
 
 
+def _send_email_sync(to_email: str, subject: str, html: str) -> None:
+  msg = EmailMessage()
+  msg["Subject"] = subject
+  msg["From"] = app_settings.smtp_from_email or app_settings.smtp_user
+  msg["To"] = to_email
+  msg.set_content("Use an HTML-capable email client to view this message.")
+  msg.add_alternative(html, subtype="html")
+
+  with smtplib.SMTP(app_settings.smtp_host, app_settings.smtp_port, timeout=20) as smtp:
+    if app_settings.smtp_use_tls:
+      smtp.starttls()
+    if app_settings.smtp_user:
+      smtp.login(app_settings.smtp_user, app_settings.smtp_password.get_secret_value())
+    smtp.send_message(msg)
+
+
 async def send_verification_email(
   user_id: int, email: EmailStr, verification_code: str
 ):
-  return await resend.Emails.send_async(
-    {
-      "from": "Muslim-room <onboarding@resend.dev>",
-      "to": email,
-      "subject": "Muslim-room verification code",
-      "html": render_verification_email(user_id, verification_code),
-    }
+  await asyncio.to_thread(
+    _send_email_sync,
+    email,
+    "Muslim-room verification code",
+    render_verification_email(user_id, verification_code),
   )
 
 
@@ -54,11 +71,9 @@ def render_reset_password_email(token: str):
 
 
 async def send_password_reset_email(email: EmailStr, token: str):
-  return await resend.Emails.send_async(
-    {
-      "from": "Muslim-room <onboarding@resend.dev>",
-      "to": email,
-      "subject": "Muslim-room password reset",
-      "html": render_reset_password_email(token),
-    }
+  await asyncio.to_thread(
+    _send_email_sync,
+    email,
+    "Muslim-room password reset",
+    render_reset_password_email(token),
   )
