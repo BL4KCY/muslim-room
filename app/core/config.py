@@ -16,7 +16,7 @@ class Settings(BaseSettings):
   # Application
   app_name: str = "Muslim Room"
   app_version: str = "1.0.0"
-  debug: bool = True
+  debug: bool = False
   environment: str = "development"
   session_secret: str
   host: str = "localhost"
@@ -29,9 +29,7 @@ class Settings(BaseSettings):
 
   # Authentication
   secret_key: SecretStr
-  algorithm: str = "HS256"
   access_token_expire_minutes: int = 30
-  refresh_token_expire_days: int = 7
 
   google_client_id: str
   google_client_secret: str
