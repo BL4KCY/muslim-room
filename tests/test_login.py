@@ -76,12 +76,22 @@ def test_login_with_unknown_email_is_denied(client, session):
   assert response.status_code == 401
 
 
-def test_unverified_login_is_denied(client, session):
+def test_unverified_login_has_distinct_response(client, session):
   add_user(session, username="alice", verified=False)
   response = client.post(
     "/api/v1/auth/token", data={"username": "alice", "password": "secret"}
   )
+  assert response.status_code == 403
+  assert response.json()["detail"] == "email not verified"
+
+
+def test_unverified_login_with_wrong_password_is_invalid(client, session):
+  add_user(session, username="alice", verified=False)
+  response = client.post(
+    "/api/v1/auth/token", data={"username": "alice", "password": "wrong"}
+  )
   assert response.status_code == 401
+  assert response.json()["detail"] == "invalid credentials"
 
 
 def test_passwordless_account_login_is_denied(client, session):

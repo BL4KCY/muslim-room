@@ -23,6 +23,9 @@ from app.modules.users.types import JoinMethod
 credentials_exception = HTTPException(
   status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid credentials"
 )
+unverified_exception = HTTPException(
+  status_code=status.HTTP_403_FORBIDDEN, detail="email not verified"
+)
 
 logger = logging.getLogger("auth.oauth")
 
@@ -53,12 +56,15 @@ async def get_token(
   else:
     userdb = get_user_by_username(identifier, session)
 
-  if userdb is None or not userdb.is_verified or not userdb.hashed_password:
-    # Keep timing similar for unknown, unverified and passwordless accounts.
+  if userdb is None or not userdb.hashed_password:
+    # Keep timing similar for unknown and passwordless accounts.
     verify_password("incorrect", hash_password("correct"))
     raise credentials_exception
   if not verify_password(user_form.password, userdb.hashed_password):
     raise credentials_exception
+  if not userdb.is_verified:
+    # Correct credentials, but the account still needs email verification.
+    raise unverified_exception
   return Token(
     access_token=create_access_token(
       {"sub": userdb.username, "uid": userdb.id, "scopes": ["me"]},
