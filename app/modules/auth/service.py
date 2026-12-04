@@ -1,42 +1,82 @@
 import logging
+import re
+import secrets
+from hashlib import sha256
 from typing import Annotated
 
-from authlib.integrations.base_client.errors import MismatchingStateError
+from authlib.integrations.base_client.errors import MismatchingStateError, OAuthError
 from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordRequestForm
 from redis_fastapi import AsyncRedisDep
-from sqlmodel import select
 
+from app.core.config import get_settings
 from app.core.oauth import oauth
 from app.core.security import create_access_token, hash_password, verify_password
 from app.dependences import SessionDep
-from app.modules.auth.schema import Token
+from app.modules.auth.schema import (
+  ForgotPasswordRequest,
+  ResetPasswordRequest,
+  Token,
+)
 from app.modules.users.model import User
 from app.modules.users.schema import UserCreate
-from app.modules.users.service import create_new_user, get_user_by_email
+from app.modules.users.service import (
+  create_new_user,
+  get_user_by_email,
+  get_user_by_username,
+)
 from app.modules.users.types import JoinMethod
+from app.utils.email_send import send_password_reset_email
 
 credentials_exception = HTTPException(
-  status_code=status.HTTP_401_UNAUTHORIZED, detail="incorrect username or password"
+  status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid credentials"
+)
+unverified_exception = HTTPException(
+  status_code=status.HTTP_403_FORBIDDEN, detail="email not verified"
 )
 
 logger = logging.getLogger("auth.oauth")
+app_settings = get_settings()
+
+
+def username_from_email(email: str, session: SessionDep) -> str:
+  """Build an unused username matching the Username pattern from an email."""
+  base = re.sub(r"[^a-zA-Z0-9_]", "_", email.split("@", 1)[0])[:20]
+  if not base or not base[0].isalpha():
+    base = f"u{base}"
+  base = base.ljust(3, "_")
+
+  candidate = base
+  suffix = 1
+  while get_user_by_username(candidate, session) is not None:
+    text = str(suffix)
+    candidate = f"{base[: 20 - len(text)]}{text}"
+    suffix += 1
+  return candidate
 
 
 async def get_token(
   user_form: Annotated[OAuth2PasswordRequestForm, Depends()], session: SessionDep
-) -> None:
-  # check if the user exists
-  userdb = session.exec(select(User).where(User.username == user_form.username)).first()
+) -> Token:
+  # Accept either an email address or a username as the identifier.
+  identifier = user_form.username
+  if "@" in identifier:
+    userdb = get_user_by_email(identifier, session)
+  else:
+    userdb = get_user_by_username(identifier, session)
 
-  if not userdb:
+  if userdb is None or not userdb.hashed_password:
+    # Keep timing similar for unknown and passwordless accounts.
     verify_password("incorrect", hash_password("correct"))
     raise credentials_exception
   if not verify_password(user_form.password, userdb.hashed_password):
     raise credentials_exception
+  if not userdb.is_verified:
+    # Correct credentials, but the account still needs email verification.
+    raise unverified_exception
   return Token(
     access_token=create_access_token(
-      {"sub": userdb.username, "uid": userdb.id, "scopes": user_form.scopes},
+      {"sub": userdb.username, "uid": userdb.id, "scopes": ["me"]},
     ),
     token_type="bearer",
   )
@@ -56,31 +96,89 @@ async def continue_with_google(
         "Please start the login process again."
       ),
     )
-  google_user = google_token["userinfo"]
-  email = google_user["email"]
-  fullname = f"{google_user['given_name']} {google_user['family_name']}"
-  picture_url = google_user["picture"]
+  except OAuthError as exc:
+    logger.warning("Google OAuth failure: %s", type(exc).__name__)
+    raise HTTPException(
+      status_code=status.HTTP_400_BAD_REQUEST,
+      detail="Google sign-in could not be completed",
+    ) from None
 
-  userdb = get_user_by_email(email, session)
-  if not userdb:
-    created_user = await create_new_user(
-      user_create=UserCreate(
-        username=None,
-        email=email,
-        password=None,
-        fullname=fullname,
-        picture_url=picture_url,
-      ),
-      session=session,
-      redis=redis,
-      join_by=JoinMethod.GOOGLE_OAUTH,
+  google_user = google_token.get("userinfo") or {}
+  if google_user.get("email_verified") is not True or not google_user.get("email"):
+    raise HTTPException(
+      status_code=status.HTTP_400_BAD_REQUEST,
+      detail="Google sign-in could not be completed",
     )
-    if not isinstance(created_user, User):
-      raise RuntimeError("Google sign-in did not return a user record")
-    userdb = created_user
+
+  email = google_user["email"]
+  fullname = (
+    f"{google_user.get('given_name', '')} {google_user.get('family_name', '')}".strip()
+  )
+
+  # Never merge an external identity into an existing account by email alone.
+  if get_user_by_email(email, session) is not None:
+    raise HTTPException(
+      status_code=status.HTTP_400_BAD_REQUEST,
+      detail="Google sign-in could not be completed",
+    )
+
+  created_user = await create_new_user(
+    user_create=UserCreate(
+      username=username_from_email(email, session),
+      email=email,
+      password=None,
+      fullname=fullname,
+      picture_url=google_user.get("picture"),
+    ),
+    session=session,
+    redis=redis,
+    join_by=JoinMethod.GOOGLE_OAUTH,
+  )
+  if not isinstance(created_user, User):
+    raise RuntimeError("Google sign-in did not return a user record")
+  userdb = created_user
+
   return Token(
     access_token=create_access_token(
-      {"sub": userdb.username, "scopes": ["me", "items"]},
+      {"sub": userdb.username, "uid": userdb.id, "scopes": ["me"]},
     ),
     token_type="bearer",
   )
+
+
+def password_reset_key(token: str) -> str:
+  digest = sha256(token.encode()).hexdigest()
+  return f"{app_settings.redis_prefix}password_reset:{digest}"
+
+
+async def request_password_reset(
+  body: ForgotPasswordRequest, session: SessionDep, redis: AsyncRedisDep
+) -> None:
+  userdb = get_user_by_email(body.email, session)
+  if userdb is None or not userdb.hashed_password:
+    return
+  token = secrets.token_urlsafe(32)
+  ttl_seconds = int(app_settings.password_reset_expiration_time.total_seconds())
+  await redis.set(password_reset_key(token), str(userdb.id), ex=ttl_seconds)
+  await send_password_reset_email(userdb.username, userdb.email, token)
+
+
+async def reset_password(
+  body: ResetPasswordRequest, session: SessionDep, redis: AsyncRedisDep
+) -> None:
+  key = password_reset_key(body.token)
+  user_id = await redis.getdel(key)
+  if user_id is None:
+    raise HTTPException(
+      status.HTTP_400_BAD_REQUEST, detail="invalid or expired reset token"
+    )
+  if isinstance(user_id, bytes):
+    user_id = user_id.decode()
+  userdb = session.get(User, int(user_id))
+  if userdb is None or not userdb.hashed_password:
+    raise HTTPException(
+      status.HTTP_400_BAD_REQUEST, detail="invalid or expired reset token"
+    )
+  userdb.hashed_password = hash_password(body.new_password)
+  session.add(userdb)
+  session.commit()

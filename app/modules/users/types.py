@@ -3,10 +3,10 @@ from typing import Annotated
 
 from pydantic import Field
 
-Username = Annotated[str, Field(pattern=r"^^[a-zA-Z][a-zA-Z0-9_]{2,19}$")]
+Username = Annotated[str, Field(pattern=r"^[a-zA-Z][a-zA-Z0-9_]{2,19}$")]
 
 FullName = Annotated[
-  str, Field(pattern=r"^[a-zA-Z]{2,30}(?:[ '-][a-zA-Z]{2,30}){1,4}$")
+  str, Field(pattern=r"^[a-zA-Z]{2,30}(?:[ '-][a-zA-Z]{2,30}){0,4}$")
 ]
 
 

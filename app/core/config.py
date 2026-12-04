@@ -16,11 +16,12 @@ class Settings(BaseSettings):
   # Application
   app_name: str = "Muslim Room"
   app_version: str = "1.0.0"
-  debug: bool = True
+  debug: bool = False
   environment: str = "development"
   session_secret: str
   host: str = "localhost"
   port: int = 8000
+  app_public_url: str = "http://localhost:8000"
 
   # Database
   database_url: str
@@ -29,9 +30,7 @@ class Settings(BaseSettings):
 
   # Authentication
   secret_key: SecretStr
-  algorithm: str = "HS256"
   access_token_expire_minutes: int = 30
-  refresh_token_expire_days: int = 7
 
   google_client_id: str
   google_client_secret: str
@@ -43,11 +42,17 @@ class Settings(BaseSettings):
   redis_default_ttl: int = 60
   redis_max_connections: int = 20
 
-  # SMTP
-  smtp_resend_apikey: str
+  # SMTP (Gmail)
+  smtp_host: str = "smtp.gmail.com"
+  smtp_port: int = 587
+  smtp_user: str = ""
+  smtp_password: SecretStr = SecretStr("")
+  smtp_from_email: str = ""
+  smtp_use_tls: bool = True
 
   ## email verification
   verification_code_expiration_time: timedelta = timedelta(minutes=15)
+  password_reset_expiration_time: timedelta = timedelta(minutes=15)
   support_email: str = "muslim-room@example.com"
 
   # CORS

@@ -1,4 +1,4 @@
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
 
 class UserCredentials(BaseModel):
@@ -14,3 +14,22 @@ class Token(BaseModel):
 class TokenData(BaseModel):
   username: str | None = None
   scopes: list[str] = []
+
+
+class ForgotPasswordRequest(BaseModel):
+  model_config = ConfigDict(
+    json_schema_extra={"examples": [{"email": "alice@example.com"}]}
+  )
+
+  email: EmailStr
+
+
+class ResetPasswordRequest(BaseModel):
+  model_config = ConfigDict(
+    json_schema_extra={
+      "examples": [{"token": "reset-token-from-email", "new_password": "newsecret"}]
+    }
+  )
+
+  token: str = Field(min_length=1)
+  new_password: str = Field(min_length=1)

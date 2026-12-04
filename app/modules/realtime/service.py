@@ -1,11 +1,10 @@
 import asyncio
 from dataclasses import dataclass
 
-import jwt
 from fastapi import WebSocket
 from jwt.exceptions import InvalidTokenError
 
-from app.core.config import get_settings
+from app.core.security import decode_access_token
 from app.modules.realtime.exceptions import (
   AuthenticationFailed,
   UnresponsiveConnection,
@@ -24,11 +23,8 @@ class AuthenticatedUser:
 
 
 def verify_token(token: str) -> AuthenticatedUser:
-  settings = get_settings()
   try:
-    payload = jwt.decode(
-      token, settings.secret_key.get_secret_value(), settings.algorithm
-    )
+    payload = decode_access_token(token)
   except InvalidTokenError as exc:  # bad signature, expired, malformed...
     raise AuthenticationFailed("invalid or expired token") from exc
 
