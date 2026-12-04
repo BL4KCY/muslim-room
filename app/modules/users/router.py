@@ -1,6 +1,7 @@
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Security
+from fastapi.responses import HTMLResponse
 from redis_fastapi import AsyncRedisDep
 
 from app.core.rate_limit import make_rate_limit
@@ -26,6 +27,45 @@ def my_profile(
 
 
 verify_rate_limit = make_rate_limit(5, 60)
+
+
+def _verify_page(title: str, message: str) -> str:
+  return (
+    "<!DOCTYPE html><html lang='en'><head><meta charset='UTF-8'>"
+    "<meta name='viewport' content='width=device-width,initial-scale=1'>"
+    f"<title>{title}</title></head>"
+    "<body style='margin:0;padding:40px 16px;background:#f6f3ea;"
+    "font-family:Georgia,serif;'>"
+    "<div style='max-width:520px;margin:0 auto;background:#fffdf8;"
+    "border:1px solid #d8c9a7;border-radius:14px;overflow:hidden;'>"
+    "<div style='background:#163b2f;padding:24px;text-align:center;"
+    "border-bottom:4px solid #c8a45d;color:#f7f2e7;font-size:22px;"
+    "font-weight:bold;'>Muslim Room</div>"
+    "<div style='padding:32px;color:#2f3b35;line-height:1.7;'>"
+    f"<h2 style='margin:0 0 12px 0;color:#163b2f;'>{title}</h2>"
+    f"<p style='margin:0;'>{message}</p></div></div></body></html>"
+  )
+
+
+@router.get("/{user_id}/verify", dependencies=[Depends(verify_rate_limit)])
+async def verify_email_link(
+  user_id: int,
+  code: str,
+  session: SessionDep,
+  redis: AsyncRedisDep,
+):
+  try:
+    await verify_email_code(user_id, code, session, redis)
+  except Exception as exc:
+    detail = getattr(exc, "detail", "Invalid or expired verification code")
+    return HTMLResponse(
+      _verify_page("Verification failed", str(detail)), status_code=400
+    )
+  return HTMLResponse(
+    _verify_page(
+      "Email verified", "Your email is verified. You can return to the app and sign in."
+    )
+  )
 
 
 @router.post("/{user_id}/verify", dependencies=[Depends(verify_rate_limit)])

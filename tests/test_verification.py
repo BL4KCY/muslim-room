@@ -55,6 +55,16 @@ def test_verify_is_single_use(client, session, redis, fixed_code, no_email):
   assert replay.status_code == 400
 
 
+def test_verify_link_get_endpoint(client, session, fixed_code, no_email):
+  user_id = register(client, email="link@example.com", username="linkuser").json()[
+    "user_id"
+  ]
+  response = client.get(f"/api/v1/users/{user_id}/verify?code=12345678")
+  assert response.status_code == 200
+  assert "Email verified" in response.text
+  assert session.get(User, user_id).is_verified is True
+
+
 def test_wrong_code_is_rejected(client, session, fixed_code, no_email):
   user_id = register(client).json()["user_id"]
   response = client.post(f"/api/v1/users/{user_id}/verify", json={"code": "87654321"})

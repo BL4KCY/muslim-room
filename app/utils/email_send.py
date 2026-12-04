@@ -14,14 +14,16 @@ env = Environment(loader=FileSystemLoader("app/templates"), autoescape=True)
 template = env.get_template("ver_email.html")
 
 
-def render_verification_email(
-  user_id: int,
-  verification_code: str,
-):
+def render_verification_email(user_id: int, verification_code: str):
+  verify_url = (
+    f"{app_settings.app_public_url.rstrip('/')}/api/v1/users/{user_id}/verify"
+    f"?code={verification_code}"
+  )
   return template.render(
     app_name=app_settings.app_name,
     user_name=user_id,
     verification_code=verification_code,
+    verify_url=verify_url,
     expiry_minutes=int(
       app_settings.verification_code_expiration_time.total_seconds() / 60
     ),
@@ -60,9 +62,11 @@ reset_template = env.get_template("reset_password.html")
 
 
 def render_reset_password_email(token: str):
+  reset_url = f"{app_settings.app_public_url.rstrip('/')}/reset-password?token={token}"
   return reset_template.render(
     app_name=app_settings.app_name,
     reset_token=token,
+    reset_url=reset_url,
     expiry_minutes=int(
       app_settings.password_reset_expiration_time.total_seconds() / 60
     ),
