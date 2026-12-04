@@ -160,7 +160,7 @@ async def request_password_reset(
   token = secrets.token_urlsafe(32)
   ttl_seconds = int(app_settings.password_reset_expiration_time.total_seconds())
   await redis.set(password_reset_key(token), str(userdb.id), ex=ttl_seconds)
-  await send_password_reset_email(userdb.email, token)
+  await send_password_reset_email(userdb.username, userdb.email, token)
 
 
 async def reset_password(

@@ -14,14 +14,14 @@ env = Environment(loader=FileSystemLoader("app/templates"), autoescape=True)
 template = env.get_template("ver_email.html")
 
 
-def render_verification_email(user_id: int, verification_code: str):
+def render_verification_email(user_id: int, username: str, verification_code: str):
   verify_url = (
     f"{app_settings.app_public_url.rstrip('/')}/api/v1/users/{user_id}/verify"
     f"?code={verification_code}"
   )
   return template.render(
     app_name=app_settings.app_name,
-    user_name=user_id,
+    user_name=username,
     verification_code=verification_code,
     verify_url=verify_url,
     expiry_minutes=int(
@@ -48,23 +48,25 @@ def _send_email_sync(to_email: str, subject: str, html: str) -> None:
 
 
 async def send_verification_email(
-  user_id: int, email: EmailStr, verification_code: str
+  user_id: int, username: str, email: EmailStr, verification_code: str
 ):
   await asyncio.to_thread(
     _send_email_sync,
     email,
     "Muslim-room verification code",
-    render_verification_email(user_id, verification_code),
+    render_verification_email(user_id, username, verification_code),
   )
 
 
 reset_template = env.get_template("reset_password.html")
 
 
-def render_reset_password_email(token: str):
-  reset_url = f"{app_settings.app_public_url.rstrip('/')}/api/v1/auth/reset-password?token={token}"
+def render_reset_password_email(username: str, token: str):
+  base = app_settings.app_public_url.rstrip("/")
+  reset_url = f"{base}/api/v1/auth/reset-password?token={token}"
   return reset_template.render(
     app_name=app_settings.app_name,
+    user_name=username,
     reset_token=token,
     reset_url=reset_url,
     expiry_minutes=int(
@@ -74,10 +76,10 @@ def render_reset_password_email(token: str):
   )
 
 
-async def send_password_reset_email(email: EmailStr, token: str):
+async def send_password_reset_email(username: str, email: EmailStr, token: str):
   await asyncio.to_thread(
     _send_email_sync,
     email,
     "Muslim-room password reset",
-    render_reset_password_email(token),
+    render_reset_password_email(username, token),
   )

@@ -41,7 +41,8 @@ def test_password_reset_flow(client, session, redis, monkeypatch):
 
   captured = {}
 
-  async def fake_send(email, token):
+  async def fake_send(username, email, token):
+    captured["username"] = username
     captured["email"] = email
     captured["token"] = token
 
@@ -59,6 +60,7 @@ def test_password_reset_flow(client, session, redis, monkeypatch):
     "/api/v1/auth/forgot-password", json={"email": "alice@example.com"}
   )
   assert response.status_code == 200
+  assert captured["username"] == "alice"
   assert captured["email"] == "alice@example.com"
   assert captured["token"] == "reset-token"
   stored_key = _reset_token(redis)
