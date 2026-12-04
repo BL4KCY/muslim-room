@@ -1,7 +1,6 @@
 from contextlib import asynccontextmanager
 from urllib.parse import urlparse
 
-import resend
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import SecretStr
@@ -32,12 +31,7 @@ redis_setting.max_connections = app_settings.redis_max_connections
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
   _ = _app
-  # Startup
-  ## resend
-  resend.api_key = app_settings.smtp_resend_apikey
-
   yield
-  # Shutdown
 
 
 def create_app():

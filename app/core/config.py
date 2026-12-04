@@ -41,8 +41,13 @@ class Settings(BaseSettings):
   redis_default_ttl: int = 60
   redis_max_connections: int = 20
 
-  # SMTP
-  smtp_resend_apikey: str
+  # SMTP (Gmail)
+  smtp_host: str = "smtp.gmail.com"
+  smtp_port: int = 587
+  smtp_user: str = ""
+  smtp_password: SecretStr = SecretStr("")
+  smtp_from_email: str = ""
+  smtp_use_tls: bool = True
 
   ## email verification
   verification_code_expiration_time: timedelta = timedelta(minutes=15)
