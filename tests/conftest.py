@@ -24,6 +24,11 @@ class FakeRedis:
   async def delete(self, key: str) -> None:
     self.data.pop(key, None)
 
+  async def getdel(self, key: str) -> str | bytes | int | None:
+    value = self.data.pop(key, None)
+    self.expiries.pop(key, None)
+    return value
+
   async def incr(self, key: str) -> int:
     value = int(self.data.get(key, 0)) + 1
     self.data[key] = value

@@ -1,4 +1,4 @@
-from pydantic import BaseModel, EmailStr
+from pydantic import BaseModel, ConfigDict, EmailStr
 
 from app.modules.users.types import FullName, JoinMethod, Username
 
@@ -18,6 +18,19 @@ class UserBase(BaseModel):
 
 
 class UserCreate(BaseModel):
+  model_config = ConfigDict(
+    json_schema_extra={
+      "examples": [
+        {
+          "fullname": "Alice Smith",
+          "username": "alice",
+          "email": "alice@example.com",
+          "password": "secret",
+        }
+      ]
+    }
+  )
+
   picture_url: str | None = None
   fullname: FullName
   username: Username
@@ -36,4 +49,6 @@ class UserRegistrationResponse(BaseModel):
 
 
 class VerificationRequest(BaseModel):
+  model_config = ConfigDict(json_schema_extra={"examples": [{"code": "12345678"}]})
+
   code: str
