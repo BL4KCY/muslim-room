@@ -1,3 +1,4 @@
+from hashlib import sha256
 from secrets import compare_digest
 from typing import Annotated
 
@@ -36,6 +37,10 @@ app_settings = get_settings()
 
 def verification_code_key(user_id: int) -> str:
   return f"{app_settings.redis_prefix}email_verification:{user_id}"
+
+
+def verification_code_digest(code: str) -> str:
+  return sha256(code.encode()).hexdigest()
 
 
 # ****************************| get user by email |****************************#
@@ -102,7 +107,9 @@ async def create_new_user(
   verification_code = generate_verification_code()
   redis_key = verification_code_key(new_userdb.id)
   ttl_seconds = int(app_settings.verification_code_expiration_time.total_seconds())
-  await redis.set(redis_key, verification_code, ex=ttl_seconds)
+  await redis.set(
+    redis_key, verification_code_digest(verification_code), ex=ttl_seconds
+  )
   session.commit()
   session.refresh(new_userdb)
 
@@ -110,6 +117,8 @@ async def create_new_user(
     await send_verification_email(new_userdb.id, new_userdb.email, verification_code)
   except Exception as e:
     await redis.delete(redis_key)
+    session.delete(new_userdb)
+    session.commit()
     raise FailedEmailVerificationException(e)  # noqa: B904
 
   return UserRegistrationResponse(
@@ -123,14 +132,13 @@ async def verify_email_code(
   user_id: int, code: str, session: SessionDep, redis: AsyncRedisDep
 ) -> None:
   redis_key = verification_code_key(user_id)
-  stored_code = await redis.get(redis_key)
-  if stored_code is None:
+  stored_digest = await redis.get(redis_key)
+  if stored_digest is None:
     raise InvalidVerificationCodeException()
 
-  stored_code_text = (
-    stored_code.decode() if isinstance(stored_code, bytes) else stored_code
-  )
-  if not compare_digest(stored_code_text, code):
+  if isinstance(stored_digest, bytes):
+    stored_digest = stored_digest.decode()
+  if not compare_digest(stored_digest, verification_code_digest(code)):
     raise InvalidVerificationCodeException()
 
   userdb = session.get(User, user_id)

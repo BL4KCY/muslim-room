@@ -12,7 +12,8 @@ from app.db.database import get_session
 
 class FakeRedis:
   def __init__(self) -> None:
-    self.data: dict[str, str | bytes] = {}
+    self.data: dict[str, str | bytes | int] = {}
+    self.expiries: dict[str, int] = {}
 
   async def set(self, key: str, value: str, ex: int | None = None) -> None:
     self.data[key] = value
@@ -22,6 +23,15 @@ class FakeRedis:
 
   async def delete(self, key: str) -> None:
     self.data.pop(key, None)
+
+  async def incr(self, key: str) -> int:
+    value = int(self.data.get(key, 0)) + 1
+    self.data[key] = value
+    return value
+
+  async def expire(self, key: str, seconds: int) -> None:
+    if key in self.data:
+      self.expiries[key] = seconds
 
 
 @pytest.fixture

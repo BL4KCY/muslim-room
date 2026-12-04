@@ -31,7 +31,7 @@
             <td style="padding:8px 32px 24px 32px; color:#3f3f46; font-size:15px; line-height:24px;">
               <p style="margin:0 0 16px 0;">Hi {{user_name}},</p>
               <p style="margin:0 0 24px 0;">
-                Use the verification code below or click the button to confirm your email address. This code and link will expire in <strong>{{expiry_minutes}} minutes</strong>.
+                Enter the verification code below in the app to confirm your email address. This code expires in <strong>{{expiry_minutes}} minutes</strong>.
               </p>
 
               <!-- Verification Code Box -->
@@ -44,27 +44,6 @@
                   </td>
                 </tr>
               </table>
-
-              <!-- Verification Button -->
-              <table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin:0 0 24px 0;">
-                <tr>
-                  <td align="center" bgcolor="#2563eb" style="border-radius:6px;">
-                    <a href="{{verification_url}}" target="_blank" style="display:inline-block; padding:12px 24px; font-size:15px; font-weight:bold; color:#ffffff; text-decoration:none; border-radius:6px;">
-                      Verify Email Address
-                    </a>
-                  </td>
-                </tr>
-              </table>
-
-              <!-- Fallback Plain-Text Link -->
-              <p style="margin:0 0 8px 0; font-size:13px; color:#71717a;">
-                Button not working? Copy and paste this link into your browser:
-              </p>
-              <p style="margin:0 0 24px 0; font-size:13px; word-break:break-all;">
-                <a href="{{verification_url}}" target="_blank" style="color:#2563eb; text-decoration:underline;">
-                  {{verification_url}}
-                </a>
-              </p>
 
               <p style="margin:0; font-size:13px; color:#71717a;">
                 If you didn't request this verification, you can safely ignore this email.
