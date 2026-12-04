@@ -5,7 +5,6 @@ import {
   maskEmailAddress,
   validatePasswordStrength,
   setInMemoryToken,
-  buildRoadmapHeaders,
 } from '../services/api';
 import { UserProfile } from '../types/quran';
 import { Language, TRANSLATIONS } from '../i18n/translations';
@@ -32,25 +31,13 @@ export const AuthPage: React.FC<AuthPageProps> = ({
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [isSubmitting, setIsSubmitting] = useState(false);
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMessage(null);
 
-    const trimmedUsername = fullName.trim();
     const trimmedEmail = email.trim();
-
-    if (!trimmedUsername) {
-      setErrorMessage(
-        lang === 'ar'
-          ? 'يرجى إدخال اسم المستخدم.'
-          : 'Please enter your username.'
-      );
-      return;
-    }
-
-    if (isSignup && (!trimmedEmail || !trimmedEmail.includes('@'))) {
+    if (!trimmedEmail || !trimmedEmail.includes('@')) {
       setErrorMessage(t.invalidEmailError);
       return;
     }
@@ -61,93 +48,20 @@ export const AuthPage: React.FC<AuthPageProps> = ({
       return;
     }
 
-    const rawBaseUrl = (process.env.NEXT_PUBLIC_API_URL || '').replace(
-      /\/+$/,
-      ''
-    );
-    const apiBaseUrl = rawBaseUrl
-      ? rawBaseUrl.endsWith('/api/v1')
-        ? rawBaseUrl
-        : `${rawBaseUrl}/api/v1`
-      : '/api/v1';
+    setInMemoryToken('ephemeral-in-memory-jwt');
 
-    setIsSubmitting(true);
-    try {
-      if (isSignup) {
-        const regRes = await fetch(`${apiBaseUrl}/auth/register`, {
-          method: 'POST',
-          headers: buildRoadmapHeaders(),
-          body: JSON.stringify({
-            username: trimmedUsername,
-            email: trimmedEmail,
-            password,
-          }),
-        });
-        const regData = await regRes.json().catch(() => null);
-        if (!regRes.ok) {
-          const detail =
-            typeof regData?.detail === 'string'
-              ? regData.detail
-              : Array.isArray(regData?.detail) && regData.detail[0]?.msg
-                ? regData.detail[0].msg
-                : `Registration failed (HTTP ${regRes.status})`;
-          throw new Error(detail);
-        }
-      }
+    const resolvedName = isSignup
+      ? fullName.trim() || trimmedEmail.split('@')[0]
+      : trimmedEmail.split('@')[0];
 
-      const formBody = new URLSearchParams();
-      formBody.append('username', trimmedUsername);
-      formBody.append('password', password);
-
-      const tokenRes = await fetch(`${apiBaseUrl}/auth/token`, {
-        method: 'POST',
-        headers: {
-          ...buildRoadmapHeaders(),
-          'Content-Type': 'application/x-www-form-urlencoded',
-        },
-        body: formBody.toString(),
-      });
-      const tokenData = await tokenRes.json().catch(() => null);
-      if (!tokenRes.ok) {
-        const detail =
-          typeof tokenData?.detail === 'string'
-            ? tokenData.detail
-            : `Login failed (HTTP ${tokenRes.status})`;
-        throw new Error(detail);
-      }
-
-      setInMemoryToken(tokenData.access_token);
-
-      const meRes = await fetch(`${apiBaseUrl}/users/me`, {
-        method: 'GET',
-        headers: buildRoadmapHeaders(),
-      });
-      const currentUser = await meRes.json().catch(() => null);
-      if (!meRes.ok || !currentUser) {
-        throw new Error(
-          typeof currentUser?.detail === 'string'
-            ? currentUser.detail
-            : `Failed to fetch user profile (HTTP ${meRes.status})`
-        );
-      }
-
-      onAuthenticated({
-        id: String(currentUser.id),
-        displayName: currentUser.username,
-        maskedEmail: maskEmailAddress(currentUser.email),
-        plan: 'premium',
-        favoriteQari: 'Mishary Rashid Alafasy',
-        visibility: 'public',
-      });
-    } catch (err) {
-      const msg =
-        err instanceof Error
-          ? err.message
-          : 'Unable to connect to authentication server.';
-      setErrorMessage(msg);
-    } finally {
-      setIsSubmitting(false);
-    }
+    onAuthenticated({
+      id: '550e8400-e29b-41d4-a716-446655440000',
+      displayName: resolvedName,
+      maskedEmail: maskEmailAddress(trimmedEmail),
+      plan: 'premium',
+      favoriteQari: 'Mahmoud Khalil Al-Husary',
+      visibility: 'public',
+    });
   };
 
   const handleGoogleLogin = () => {
@@ -157,7 +71,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
       displayName: lang === 'ar' ? 'زياد القارئ' : 'Ziad Al-Qari',
       maskedEmail: maskEmailAddress(email || 'ziad@gmail.com'),
       plan: 'premium',
-      favoriteQari: 'Mishary Rashid Alafasy',
+      favoriteQari: 'Mahmoud Khalil Al-Husary',
       visibility: 'public',
     });
   };
@@ -167,7 +81,217 @@ export const AuthPage: React.FC<AuthPageProps> = ({
       className="min-h-screen w-full flex flex-col items-center justify-center relative overflow-hidden p-6 bg-[#061713] font-tajawal text-ivory"
       dir={t.dir}
     >
-      <AuthBackground />
+      {/* Authentic Moroccan Poly-Lobed (Muqarnas / Lambrequin) Mihrab & Gebs Stucco Carvings */}
+      <div className="fixed inset-0 z-0 pointer-events-none" aria-hidden="true">
+        <svg
+          className="w-full h-full block"
+          viewBox="0 0 1920 1080"
+          preserveAspectRatio="xMidYMid slice"
+          fill="none"
+          xmlns="http://www.w3.org/2000/svg"
+        >
+          <defs>
+            {/* 1. Intricate Vertical Moroccan Tawriq (Floral Arabesque) Pillar Border */}
+            <pattern
+              id="moroccan-tawriq-border"
+              x="0"
+              y="0"
+              width="76"
+              height="110"
+              patternUnits="userSpaceOnUse"
+            >
+              <rect
+                x="4"
+                y="0"
+                width="68"
+                height="110"
+                fill="#061612"
+                stroke="#D4AF37"
+                strokeOpacity="0.48"
+                strokeWidth="1.5"
+              />
+              <rect
+                x="10"
+                y="0"
+                width="56"
+                height="110"
+                stroke="#D4AF37"
+                strokeOpacity="0.25"
+                strokeWidth="1"
+              />
+              <path
+                d="M38 6
+                   C56 16, 62 36, 48 52
+                   C58 62, 60 82, 38 104
+                   C16 82, 18 62, 28 52
+                   C14 36, 20 16, 38 6 Z"
+                stroke="#F0CE63"
+                strokeOpacity="0.65"
+                strokeWidth="1.6"
+                fill="#D4AF37"
+                fillOpacity="0.1"
+              />
+              <path
+                d="M38 22 C48 32, 48 46, 38 55 C28 46, 28 32, 38 22 Z"
+                fill="#E5C158"
+                fillOpacity="0.35"
+              />
+              <path
+                d="M22 55 C28 48, 48 48, 54 55 C48 62, 28 62, 22 55 Z"
+                stroke="#F0CE63"
+                strokeOpacity="0.6"
+                strokeWidth="1.2"
+              />
+              <circle
+                cx="38"
+                cy="80"
+                r="5"
+                stroke="#F0CE63"
+                strokeOpacity="0.65"
+                strokeWidth="1.3"
+              />
+            </pattern>
+
+            {/* Corner Quarter-Shamsa Medallion for Bottom Left & Right */}
+            <g id="corner-moroccan-medallion">
+              <path
+                d="M 0 -310
+                   C 45 -308, 75 -285, 92 -255
+                   C 130 -258, 162 -232, 172 -195
+                   C 210 -190, 238 -162, 245 -122
+                   C 280 -108, 305 -72, 310 0
+                   L 0 0 Z"
+                fill="#071B15"
+                stroke="url(#gold-arch-stroke)"
+                strokeWidth="2.4"
+              />
+              <path
+                d="M 0 -278
+                   C 38 -275, 65 -255, 80 -228
+                   C 114 -230, 142 -208, 150 -174
+                   C 184 -168, 210 -142, 216 -108
+                   C 248 -95, 272 -62, 276 0"
+                stroke="#E5C158"
+                strokeOpacity="0.55"
+                strokeWidth="1.4"
+              />
+              {[15, 35, 55, 75].map((deg) => (
+                <path
+                  key={deg}
+                  d="M 0 0 C 25 -85, 35 -180, 0 -255 C -35 -180, -25 -85, 0 0 Z"
+                  transform={`rotate(${deg})`}
+                  stroke="#F0CE63"
+                  strokeOpacity="0.45"
+                  strokeWidth="1.3"
+                  fill="#D4AF37"
+                  fillOpacity="0.08"
+                />
+              ))}
+            </g>
+
+            {/* Sanctuary Center Emerald-Teal Glow */}
+            <radialGradient id="sanctuary-center-glow" cx="50%" cy="22%" r="60%">
+              <stop offset="0%" stopColor="#1B5E4B" stopOpacity="0.68" />
+              <stop offset="48%" stopColor="#0B2B22" stopOpacity="0.9" />
+              <stop offset="100%" stopColor="#04110D" stopOpacity="1" />
+            </radialGradient>
+
+            {/* Warm Golden Bottom Ambient Glow */}
+            <radialGradient id="bottom-gold-glow" cx="72%" cy="92%" r="42%">
+              <stop offset="0%" stopColor="#D4AF37" stopOpacity="0.24" />
+              <stop offset="100%" stopColor="#05120E" stopOpacity="0" />
+            </radialGradient>
+
+            {/* Metallic Gold Gradient for the Mihrab Arch Outline */}
+            <linearGradient id="gold-arch-stroke" x1="0%" y1="0%" x2="100%" y2="100%">
+              <stop offset="0%" stopColor="#FFE89E" />
+              <stop offset="50%" stopColor="#D4AF37" />
+              <stop offset="100%" stopColor="#9A781C" />
+            </linearGradient>
+          </defs>
+
+          <rect width="1920" height="1080" fill="#061713" />
+
+          {/* Left & Right Vertical Carved Moroccan Tawriq Borders */}
+          <rect x="18" y="0" width="76" height="1080" fill="url(#moroccan-tawriq-border)" />
+          <rect x="1826" y="0" width="76" height="1080" fill="url(#moroccan-tawriq-border)" />
+
+          {/* Authentic Moroccan Poly-Lobed Mihrab Arch */}
+          <path
+            d="M 380 1080
+               L 380 655
+               C 340 605, 345 520, 415 480
+               L 432 472
+               C 385 415, 405 320, 480 285
+               L 496 277
+               C 462 215, 495 125, 572 98
+               L 588 92
+               C 568 42, 602 8, 665 0
+               L 1255 0
+               C 1318 8, 1352 42, 1332 92
+               L 1348 98
+               C 1425 125, 1458 215, 1424 277
+               L 1440 285
+               C 1515 320, 1535 415, 1488 472
+               L 1505 480
+               C 1575 520, 1580 605, 1540 655
+               L 1540 1080 Z"
+            fill="url(#sanctuary-center-glow)"
+            stroke="url(#gold-arch-stroke)"
+            strokeWidth="3.5"
+            strokeLinejoin="round"
+          />
+
+          {/* Inner Double-Rim Contour */}
+          <path
+            d="M 402 1080
+               L 402 660
+               C 365 612, 370 532, 435 494
+               L 450 486
+               C 408 430, 426 338, 498 304
+               L 514 296
+               C 482 235, 514 148, 588 120
+               L 604 114
+               C 586 64, 618 26, 678 16
+               L 1242 16
+               C 1302 26, 1334 64, 1316 114
+               L 1332 120
+               C 1406 148, 1438 235, 1406 296
+               L 1422 304
+               C 1494 338, 1512 430, 1470 486
+               L 1485 494
+               C 1550 532, 1555 612, 1518 660
+               L 1518 1080"
+            stroke="#E5C158"
+            strokeOpacity="0.42"
+            strokeWidth="1.5"
+            strokeLinejoin="round"
+          />
+
+          <g
+            stroke="#E5C158"
+            strokeOpacity="0.45"
+            strokeWidth="1.3"
+            fill="#D4AF37"
+            fillOpacity="0.12"
+          >
+            <circle cx="422" cy="476" r="6" />
+            <circle cx="488" cy="281" r="6" />
+            <circle cx="580" cy="95" r="6" />
+            <circle cx="1498" cy="476" r="6" />
+            <circle cx="1432" cy="281" r="6" />
+            <circle cx="1340" cy="95" r="6" />
+          </g>
+
+          <rect width="1920" height="1080" fill="url(#bottom-gold-glow)" />
+
+          <use href="#corner-moroccan-medallion" transform="translate(0, 1080)" />
+          <use
+            href="#corner-moroccan-medallion"
+            transform="translate(1920, 1080) scale(-1, 1)"
+          />
+        </svg>
+      </div>
 
       {/* Main Centered Stage */}
       <main className="relative z-10 w-full max-w-[440px] flex flex-col items-center gap-6">
@@ -282,28 +406,27 @@ export const AuthPage: React.FC<AuthPageProps> = ({
           )}
 
           <form onSubmit={handleSubmit} className="flex flex-col gap-3.5" noValidate>
-            <input
-              type="text"
-              className="w-full bg-[#102A22]/75 border border-[#D4AF37]/50 rounded-xl px-4 py-3.5 text-ivory font-tajawal text-[0.95rem] placeholder:text-sage/80 focus:outline-none focus:border-[#F0CE63] focus:bg-[#14342A]/95 focus:ring-2 focus:ring-[#D4AF37]/20 transition"
-              required
-              maxLength={60}
-              autoComplete="username"
-              value={fullName}
-              onChange={(e) => setFullName(e.target.value)}
-              placeholder={t.nameLabel}
-            />
-
             {isSignup && (
               <input
-                type="email"
+                type="text"
                 className="w-full bg-[#102A22]/75 border border-[#D4AF37]/50 rounded-xl px-4 py-3.5 text-ivory font-tajawal text-[0.95rem] placeholder:text-sage/80 focus:outline-none focus:border-[#F0CE63] focus:bg-[#14342A]/95 focus:ring-2 focus:ring-[#D4AF37]/20 transition"
                 required
-                autoComplete="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder={t.emailLabel}
+                maxLength={60}
+                value={fullName}
+                onChange={(e) => setFullName(e.target.value)}
+                placeholder={t.nameLabel}
               />
             )}
+
+            <input
+              type="email"
+              className="w-full bg-[#102A22]/75 border border-[#D4AF37]/50 rounded-xl px-4 py-3.5 text-ivory font-tajawal text-[0.95rem] placeholder:text-sage/80 focus:outline-none focus:border-[#F0CE63] focus:bg-[#14342A]/95 focus:ring-2 focus:ring-[#D4AF37]/20 transition"
+              required
+              autoComplete="email"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder={t.emailLabel}
+            />
 
             <input
               type="password"
@@ -319,16 +442,9 @@ export const AuthPage: React.FC<AuthPageProps> = ({
 
             <button
               type="submit"
-              disabled={isSubmitting}
-              className="w-full mt-1.5 bg-gradient-to-b from-[#0E2820]/95 to-[#081914]/98 border border-[#D4AF37]/85 text-[#F0CE63] rounded-full py-3.5 px-5 font-tajawal text-[0.96rem] font-bold cursor-pointer transition hover:border-[#FFE89E] hover:text-[#FFF5CC] hover:shadow-[0_0_22px_rgba(212,175,55,0.28)] disabled:opacity-60 disabled:cursor-not-allowed"
+              className="w-full mt-1.5 bg-gradient-to-b from-[#0E2820]/95 to-[#081914]/98 border border-[#D4AF37]/85 text-[#F0CE63] rounded-full py-3.5 px-5 font-tajawal text-[0.96rem] font-bold cursor-pointer transition hover:border-[#FFE89E] hover:text-[#FFF5CC] hover:shadow-[0_0_22px_rgba(212,175,55,0.28)]"
             >
-              {isSubmitting
-                ? lang === 'ar'
-                  ? 'جاري المعالجة...'
-                  : 'Please wait...'
-                : isSignup
-                  ? t.signupBtn
-                  : t.loginBtn}
+              {isSignup ? t.signupBtn : t.loginBtn}
             </button>
           </form>
 

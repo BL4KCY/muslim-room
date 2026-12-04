@@ -3,13 +3,13 @@
 import { useState } from 'react';
 import { LandingPage } from '../components/LandingPage';
 import { AuthPage } from '../components/AuthPage';
-import { HomePage } from '../components/HomePage';
 import { UserProfile } from '../types/quran';
 import { Language } from '../i18n/translations';
+import { clearSecureSession } from '../services/api';
 
 export default function Page() {
   const [lang, setLang] = useState<Language>('en');
-  const [view, setView] = useState<'landing' | 'auth' | 'home'>('landing');
+  const [view, setView] = useState<'landing' | 'auth'>('landing');
   const [authInitialMode, setAuthInitialMode] = useState<'login' | 'signup'>('login');
   const [user, setUser] = useState<UserProfile | null>(null);
 
@@ -17,20 +17,7 @@ export default function Page() {
     setLang((prev) => (prev === 'en' ? 'ar' : 'en'));
   };
 
-  if (view === 'landing' && !user) {
-    return (
-      <LandingPage
-        lang={lang}
-        onToggleLang={toggleLanguage}
-        onNavigateAuth={(mode) => {
-          setAuthInitialMode(mode);
-          setView('auth');
-        }}
-      />
-    );
-  }
-
-  if (!user || view === 'auth') {
+  if (view === 'auth') {
     return (
       <AuthPage
         lang={lang}
@@ -38,7 +25,7 @@ export default function Page() {
         onToggleLang={toggleLanguage}
         onAuthenticated={(loggedInUser) => {
           setUser(loggedInUser);
-          setView('home');
+          setView('landing');
         }}
         onBackToLanding={() => setView('landing')}
       />
@@ -46,13 +33,18 @@ export default function Page() {
   }
 
   return (
-    <HomePage
+    <LandingPage
       lang={lang}
       onToggleLang={toggleLanguage}
       user={user}
       onLogout={() => {
+        clearSecureSession();
         setUser(null);
         setView('landing');
+      }}
+      onNavigateAuth={(mode) => {
+        setAuthInitialMode(mode);
+        setView('auth');
       }}
     />
   );
