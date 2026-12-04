@@ -25,18 +25,19 @@ logger = logging.getLogger("auth.oauth")
 
 async def get_token(
   user_form: Annotated[OAuth2PasswordRequestForm, Depends()], session: SessionDep
-) -> None:
-  # check if the user exists
+) -> Token:
+  # check if the user exists and may sign in with a password
   userdb = session.exec(select(User).where(User.username == user_form.username)).first()
 
-  if not userdb:
+  if userdb is None or not userdb.is_verified or not userdb.hashed_password:
+    # Keep timing similar for unknown, unverified and passwordless accounts.
     verify_password("incorrect", hash_password("correct"))
     raise credentials_exception
   if not verify_password(user_form.password, userdb.hashed_password):
     raise credentials_exception
   return Token(
     access_token=create_access_token(
-      {"sub": userdb.username, "uid": userdb.id, "scopes": user_form.scopes},
+      {"sub": userdb.username, "uid": userdb.id, "scopes": ["me"]},
     ),
     token_type="bearer",
   )

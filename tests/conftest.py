@@ -2,11 +2,26 @@ from collections.abc import Iterator
 
 import pytest
 from fastapi.testclient import TestClient
+from redis_fastapi import get_async_redis
 from sqlalchemy.pool import StaticPool
 from sqlmodel import Session, SQLModel, create_engine
 
 from app.app import app
 from app.db.database import get_session
+
+
+class FakeRedis:
+  def __init__(self) -> None:
+    self.data: dict[str, str | bytes] = {}
+
+  async def set(self, key: str, value: str, ex: int | None = None) -> None:
+    self.data[key] = value
+
+  async def get(self, key: str) -> str | bytes | None:
+    return self.data.get(key)
+
+  async def delete(self, key: str) -> None:
+    self.data.pop(key, None)
 
 
 @pytest.fixture
@@ -29,11 +44,17 @@ def session(engine) -> Iterator[Session]:
 
 
 @pytest.fixture
-def client(session: Session) -> Iterator[TestClient]:
+def redis() -> FakeRedis:
+  return FakeRedis()
+
+
+@pytest.fixture
+def client(session: Session, redis: FakeRedis) -> Iterator[TestClient]:
   def override_get_session() -> Iterator[Session]:
     yield session
 
   app.dependency_overrides[get_session] = override_get_session
+  app.dependency_overrides[get_async_redis] = lambda: redis
   with TestClient(app) as test_client:
     yield test_client
   app.dependency_overrides.clear()
