@@ -108,7 +108,9 @@ async def create_new_user(
   session.refresh(new_userdb)
 
   try:
-    await send_verification_email(new_userdb.id, new_userdb.email, verification_code)
+    await send_verification_email(
+      new_userdb.id, new_userdb.username, new_userdb.email, verification_code
+    )
   except Exception as e:
     await redis.delete(redis_key)
     session.delete(new_userdb)
