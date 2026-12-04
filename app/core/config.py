@@ -46,6 +46,7 @@ class Settings(BaseSettings):
 
   ## email verification
   verification_code_expiration_time: timedelta = timedelta(minutes=15)
+  password_reset_expiration_time: timedelta = timedelta(minutes=15)
   support_email: str = "muslim-room@example.com"
 
   # CORS

@@ -1,5 +1,7 @@
 import logging
 import re
+import secrets
+from hashlib import sha256
 from typing import Annotated
 
 from authlib.integrations.base_client.errors import MismatchingStateError, OAuthError
@@ -7,10 +9,15 @@ from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordRequestForm
 from redis_fastapi import AsyncRedisDep
 
+from app.core.config import get_settings
 from app.core.oauth import oauth
 from app.core.security import create_access_token, hash_password, verify_password
 from app.dependences import SessionDep
-from app.modules.auth.schema import Token
+from app.modules.auth.schema import (
+  ForgotPasswordRequest,
+  ResetPasswordRequest,
+  Token,
+)
 from app.modules.users.model import User
 from app.modules.users.schema import UserCreate
 from app.modules.users.service import (
@@ -19,6 +26,7 @@ from app.modules.users.service import (
   get_user_by_username,
 )
 from app.modules.users.types import JoinMethod
+from app.utils.email_send import send_password_reset_email
 
 credentials_exception = HTTPException(
   status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid credentials"
@@ -28,6 +36,7 @@ unverified_exception = HTTPException(
 )
 
 logger = logging.getLogger("auth.oauth")
+app_settings = get_settings()
 
 
 def username_from_email(email: str, session: SessionDep) -> str:
@@ -135,3 +144,41 @@ async def continue_with_google(
     ),
     token_type="bearer",
   )
+
+
+def password_reset_key(token: str) -> str:
+  digest = sha256(token.encode()).hexdigest()
+  return f"{app_settings.redis_prefix}password_reset:{digest}"
+
+
+async def request_password_reset(
+  body: ForgotPasswordRequest, session: SessionDep, redis: AsyncRedisDep
+) -> None:
+  userdb = get_user_by_email(body.email, session)
+  if userdb is None or not userdb.hashed_password:
+    return
+  token = secrets.token_urlsafe(32)
+  ttl_seconds = int(app_settings.password_reset_expiration_time.total_seconds())
+  await redis.set(password_reset_key(token), str(userdb.id), ex=ttl_seconds)
+  await send_password_reset_email(userdb.email, token)
+
+
+async def reset_password(
+  body: ResetPasswordRequest, session: SessionDep, redis: AsyncRedisDep
+) -> None:
+  key = password_reset_key(body.token)
+  user_id = await redis.getdel(key)
+  if user_id is None:
+    raise HTTPException(
+      status.HTTP_400_BAD_REQUEST, detail="invalid or expired reset token"
+    )
+  if isinstance(user_id, bytes):
+    user_id = user_id.decode()
+  userdb = session.get(User, int(user_id))
+  if userdb is None or not userdb.hashed_password:
+    raise HTTPException(
+      status.HTTP_400_BAD_REQUEST, detail="invalid or expired reset token"
+    )
+  userdb.hashed_password = hash_password(body.new_password)
+  session.add(userdb)
+  session.commit()
