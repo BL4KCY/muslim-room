@@ -154,15 +154,22 @@ async def resend_verification_email(
   if userdb is None or userdb.is_verified or not userdb.hashed_password:
     return
 
-  verification_code = generate_verification_code()
   redis_key = verification_code_key(userdb.id)
+  if await redis.get(redis_key) is not None:
+    return
+
+  verification_code = generate_verification_code()
   ttl_seconds = int(app_settings.verification_code_expiration_time.total_seconds())
   await redis.set(
     redis_key, verification_code_digest(verification_code), ex=ttl_seconds
   )
-  await send_verification_email(
-    userdb.id, userdb.username, userdb.email, verification_code
-  )
+  try:
+    await send_verification_email(
+      userdb.id, userdb.username, userdb.email, verification_code
+    )
+  except Exception:
+    await redis.delete(redis_key)
+    raise
 
 
 def change_password(

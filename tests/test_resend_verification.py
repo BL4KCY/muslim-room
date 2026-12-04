@@ -15,7 +15,7 @@ def register(client, email="alice@example.com", username="alice"):
   )
 
 
-def test_resend_verification_sends_new_code(client, session, redis, monkeypatch):
+def test_resend_verification_sends_only_one_active_code(client, monkeypatch):
   codes = []
 
   async def fake_send(user_id, username, email, code):
@@ -23,8 +23,7 @@ def test_resend_verification_sends_new_code(client, session, redis, monkeypatch)
 
   monkeypatch.setattr("app.modules.users.service.send_verification_email", fake_send)
   monkeypatch.setattr(
-    "app.modules.users.service.generate_verification_code",
-    lambda: "11111111" if len(codes) == 0 else "22222222",
+    "app.modules.users.service.generate_verification_code", lambda: "11111111"
   )
 
   register(client)
@@ -32,7 +31,7 @@ def test_resend_verification_sends_new_code(client, session, redis, monkeypatch)
     "/api/v1/auth/resend-verification", json={"email": "alice@example.com"}
   )
   assert r.status_code == 200
-  assert codes == ["11111111", "22222222"]
+  assert codes == ["11111111"]
 
 
 def test_resend_verification_unknown_email_is_generic(client):

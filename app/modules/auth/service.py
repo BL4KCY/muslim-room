@@ -151,16 +151,31 @@ def password_reset_key(token: str) -> str:
   return f"{app_settings.redis_prefix}password_reset:{digest}"
 
 
+def password_reset_active_key(user_id: int) -> str:
+  return f"{app_settings.redis_prefix}password_reset_active:{user_id}"
+
+
 async def request_password_reset(
   body: ForgotPasswordRequest, session: SessionDep, redis: AsyncRedisDep
 ) -> None:
   userdb = get_user_by_email(body.email, session)
   if userdb is None or not userdb.hashed_password:
     return
+
+  active_key = password_reset_active_key(userdb.id)
+  if await redis.get(active_key) is not None:
+    return
+
   token = secrets.token_urlsafe(32)
   ttl_seconds = int(app_settings.password_reset_expiration_time.total_seconds())
   await redis.set(password_reset_key(token), str(userdb.id), ex=ttl_seconds)
-  await send_password_reset_email(userdb.username, userdb.email, token)
+  await redis.set(active_key, "1", ex=ttl_seconds)
+  try:
+    await send_password_reset_email(userdb.username, userdb.email, token)
+  except Exception:
+    await redis.delete(active_key)
+    await redis.delete(password_reset_key(token))
+    raise
 
 
 async def reset_password(
