@@ -21,6 +21,7 @@ class Settings(BaseSettings):
   session_secret: str
   host: str = "localhost"
   port: int = 8000
+  app_public_url: str = "http://localhost:8000"
 
   # Database
   database_url: str
