@@ -62,7 +62,7 @@ reset_template = env.get_template("reset_password.html")
 
 
 def render_reset_password_email(token: str):
-  reset_url = f"{app_settings.app_public_url.rstrip('/')}/reset-password?token={token}"
+  reset_url = f"{app_settings.app_public_url.rstrip('/')}/api/v1/auth/reset-password?token={token}"
   return reset_template.render(
     app_name=app_settings.app_name,
     reset_token=token,

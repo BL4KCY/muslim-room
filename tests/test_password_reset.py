@@ -113,3 +113,10 @@ def test_invalid_reset_token_rejected(client):
     json={"token": "nope", "new_password": "newsecret"},
   )
   assert response.status_code == 400
+
+
+def test_reset_password_page_renders_token(client):
+  response = client.get("/api/v1/auth/reset-password?token=abc123")
+  assert response.status_code == 200
+  assert "Reset password" in response.text
+  assert "abc123" in response.text

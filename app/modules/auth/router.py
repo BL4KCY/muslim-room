@@ -1,6 +1,7 @@
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Request
+from fastapi.responses import HTMLResponse
 from redis_fastapi import AsyncRedisDep
 
 from app.core.oauth import oauth
@@ -69,6 +70,65 @@ async def forgot_password(
 ):
   await request_password_reset(body, session, redis)
   return {"message": "If the account exists, a reset code was sent"}
+
+
+def _reset_page(token: str) -> str:
+  safe = (
+    token.replace("&", "&amp;")
+    .replace("<", "&lt;")
+    .replace(">", "&gt;")
+    .replace('"', "&quot;")
+  )
+  html = """<!DOCTYPE html><html lang='en'><head><meta charset='UTF-8'>
+<meta name='viewport' content='width=device-width,initial-scale=1'>
+<title>Reset password</title></head>
+<body style='margin:0;padding:40px 16px;background:#f6f3ea;font-family:Georgia,serif;'>
+  <div style='max-width:520px;margin:0 auto;background:#fffdf8;
+    border:1px solid #d8c9a7;border-radius:14px;overflow:hidden;'>
+    <div style='background:#163b2f;padding:24px;text-align:center;
+      border-bottom:4px solid #c8a45d;color:#f7f2e7;font-size:22px;font-weight:bold;'>
+      Muslim Room</div>
+    <div style='padding:32px;color:#2f3b35;line-height:1.7;'>
+      <h2 style='margin:0 0 12px 0;color:#163b2f;'>Reset password</h2>
+      <p style='margin:0 0 16px 0;'>Enter your new password.</p>
+      <input id='token' type='hidden' value='__TOKEN__'>
+      <label style='display:block;margin-bottom:6px;'>New password</label>
+      <input id='password' type='password'
+        style='width:100%;padding:10px;border:1px solid #d8c9a7;border-radius:8px;
+        box-sizing:border-box;margin-bottom:14px;'>
+      <button onclick='submitReset()'
+        style='width:100%;padding:12px;background:#163b2f;color:#f7f2e7;
+        border:0;border-radius:8px;font-size:15px;font-weight:bold;cursor:pointer;'>
+        Reset password</button>
+      <p id='msg' style='margin:14px 0 0 0;font-size:14px;'></p>
+    </div>
+  </div>
+<script>
+async function submitReset() {
+  const msg = document.getElementById('msg');
+  msg.textContent = 'Submitting...';
+  const res = await fetch('/api/v1/auth/reset-password', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({
+      token: document.getElementById('token').value,
+      new_password: document.getElementById('password').value
+    })
+  });
+  const data = await res.json().catch(() => ({}));
+  msg.textContent = res.ok
+    ? (data.message || 'Password reset successfully')
+    : (data.detail || 'Reset failed');
+  msg.style.color = res.ok ? '#163b2f' : '#a33a2b';
+}
+</script>
+</body></html>"""
+  return html.replace("__TOKEN__", safe)
+
+
+@router.get("/reset-password", summary="Reset password page")
+async def reset_password_page(token: str = ""):
+  return HTMLResponse(_reset_page(token))
 
 
 @router.post(
