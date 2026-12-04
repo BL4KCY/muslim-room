@@ -1,7 +1,7 @@
 import logging
 from typing import Annotated
 
-from authlib.integrations.base_client.errors import MismatchingStateError
+from authlib.integrations.base_client.errors import MismatchingStateError, OAuthError
 from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordRequestForm
 from redis_fastapi import AsyncRedisDep
@@ -57,31 +57,57 @@ async def continue_with_google(
         "Please start the login process again."
       ),
     )
-  google_user = google_token["userinfo"]
-  email = google_user["email"]
-  fullname = f"{google_user['given_name']} {google_user['family_name']}"
-  picture_url = google_user["picture"]
+  except OAuthError as exc:
+    logger.warning("Google OAuth failure: %s", type(exc).__name__)
+    raise HTTPException(
+      status_code=status.HTTP_400_BAD_REQUEST,
+      detail="Google sign-in could not be completed",
+    ) from None
 
-  userdb = get_user_by_email(email, session)
-  if not userdb:
-    created_user = await create_new_user(
-      user_create=UserCreate(
-        username=None,
-        email=email,
-        password=None,
-        fullname=fullname,
-        picture_url=picture_url,
-      ),
-      session=session,
-      redis=redis,
-      join_by=JoinMethod.GOOGLE_OAUTH,
+  google_user = google_token.get("userinfo") or {}
+  if google_user.get("email_verified") is not True or not google_user.get("email"):
+    raise HTTPException(
+      status_code=status.HTTP_400_BAD_REQUEST,
+      detail="Google sign-in could not be completed",
     )
-    if not isinstance(created_user, User):
-      raise RuntimeError("Google sign-in did not return a user record")
-    userdb = created_user
+
+  email = google_user["email"]
+  fullname = (
+    f"{google_user.get('given_name', '')} {google_user.get('family_name', '')}".strip()
+  )
+
+  # Never merge an external identity into an existing account by email alone.
+  if get_user_by_email(email, session) is not None:
+    raise HTTPException(
+      status_code=status.HTTP_400_BAD_REQUEST,
+      detail="Google sign-in could not be completed",
+    )
+
+  created_user = await create_new_user(
+    user_create=UserCreate(
+      username=None,
+      email=email,
+      password=None,
+      fullname=fullname,
+      picture_url=google_user.get("picture"),
+    ),
+    session=session,
+    redis=redis,
+    join_by=JoinMethod.GOOGLE_OAUTH,
+  )
+  if not isinstance(created_user, User):
+    raise RuntimeError("Google sign-in did not return a user record")
+  userdb = created_user
+
+  # Give OAuth accounts a sub so they can authenticate like password accounts.
+  userdb.username = f"user_{userdb.id}"
+  session.add(userdb)
+  session.commit()
+  session.refresh(userdb)
+
   return Token(
     access_token=create_access_token(
-      {"sub": userdb.username, "scopes": ["me", "items"]},
+      {"sub": userdb.username, "uid": userdb.id, "scopes": ["me"]},
     ),
     token_type="bearer",
   )
