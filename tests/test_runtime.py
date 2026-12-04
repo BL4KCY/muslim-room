@@ -1,11 +1,13 @@
+from app.core.config import get_settings
 from app.exceptions.credentials import (
   CredentialsException,
   FailedEmailVerificationException,
 )
 
 
-def test_docs_disabled_by_default(client):
-  assert client.get("/docs").status_code == 404
+def test_docs_follow_debug_setting(client):
+  expected = 200 if get_settings().debug else 404
+  assert client.get("/docs").status_code == expected
 
 
 def test_cors_allows_configured_origin(client):

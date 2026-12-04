@@ -51,6 +51,31 @@ def test_login_ignores_client_scopes(client, session):
   assert decode_access_token(token)["scopes"] == ["me"]
 
 
+def test_login_with_email(client, session):
+  user = add_user(session, username="alice")
+  response = client.post(
+    "/api/v1/auth/token", data={"username": user.email, "password": "secret"}
+  )
+  assert response.status_code == 200
+  assert decode_access_token(response.json()["access_token"])["sub"] == "alice"
+
+
+def test_login_with_username(client, session):
+  add_user(session, username="alice")
+  response = client.post(
+    "/api/v1/auth/token", data={"username": "alice", "password": "secret"}
+  )
+  assert response.status_code == 200
+
+
+def test_login_with_unknown_email_is_denied(client, session):
+  add_user(session, username="alice")
+  response = client.post(
+    "/api/v1/auth/token", data={"username": "nobody@example.com", "password": "secret"}
+  )
+  assert response.status_code == 401
+
+
 def test_unverified_login_is_denied(client, session):
   add_user(session, username="alice", verified=False)
   response = client.post(
@@ -106,22 +131,13 @@ def test_duplicate_registration_hides_which_field_matches(client, session):
   assert response.json()["detail"] == "email or username already registered"
 
 
-def test_registration_without_username_ignores_null_username_rows(
-  client, session, no_email
-):
-  add_user(
-    session,
-    username=None,
-    with_password=False,
-    join_method=JoinMethod.GOOGLE_OAUTH,
-  )
+def test_registration_requires_username(client, session, no_email):
   response = client.post(
     "/api/v1/auth/register",
     json={
       "fullname": "Alice Smith",
-      "username": None,
       "email": "new@example.com",
       "password": "secret",
     },
   )
-  assert response.status_code == 200
+  assert response.status_code == 422
