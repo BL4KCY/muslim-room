@@ -3,7 +3,6 @@ from jinja2 import Environment, FileSystemLoader
 from pydantic import EmailStr
 
 from app.core.config import get_settings
-from app.utils.code_generator import generate_verification_code
 
 app_settings = get_settings()
 
@@ -34,15 +33,7 @@ async def send_verification_email(
     {
       "from": "Muslim-room <onboarding@resend.dev>",
       "to": email,
-      "subject": "Muslim-room Verification code and link",
+      "subject": "Muslim-room verification code",
       "html": render_verification_email(user_id, verification_code),
     }
   )
-
-
-if __name__ == "__main__":
-  # Example usage
-  resend.api_key = app_settings.smtp_resend_apikey
-  email = "mostafafarssiui@gmail.com"
-  user_id = 1
-  send_verification_email(user_id, email, generate_verification_code())

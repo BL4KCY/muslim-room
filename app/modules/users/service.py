@@ -3,11 +3,7 @@ from secrets import compare_digest
 from typing import Annotated
 
 from fastapi import Depends, HTTPException, status
-from fastapi.security import (
-  OAuth2AuthorizationCodeBearer,
-  OAuth2PasswordBearer,
-  SecurityScopes,
-)
+from fastapi.security import OAuth2PasswordBearer, SecurityScopes
 from jwt.exceptions import InvalidTokenError
 from pydantic import EmailStr, ValidationError
 from redis_fastapi import AsyncRedisDep
@@ -155,13 +151,6 @@ async def verify_email_code(
 oauth2_scheme = OAuth2PasswordBearer(
   tokenUrl="/api/v1/auth/token",
   scopes={"me": "Read information about the current user.", "items": "Read items."},
-  auto_error=False,
-)
-
-oauth2_scheme_google = OAuth2AuthorizationCodeBearer(
-  authorizationUrl="https://google.com",
-  tokenUrl="/api/v1/auth/google/callback",
-  scheme_name="Google Login",
   auto_error=False,
 )
 

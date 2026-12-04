@@ -1,7 +1,10 @@
 from contextlib import asynccontextmanager
+from urllib.parse import urlparse
 
 import resend
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import SecretStr
 from redis_fastapi import FastAPIRedis, get_settings
 from starlette.middleware.sessions import SessionMiddleware
 
@@ -12,7 +15,16 @@ app_settings = get_app_settings()
 
 redis_setting = get_settings()
 redis_setting.prefix = app_settings.redis_prefix
-redis_setting.url = app_settings.redis_url
+# Set individual fields: RedisSettings ignores `password` when `url` is set.
+redis_url = urlparse(app_settings.redis_url)
+redis_setting.host = redis_url.hostname or redis_setting.host
+redis_setting.port = redis_url.port or redis_setting.port
+if redis_url.username:
+  redis_setting.username = redis_url.username
+if redis_url.password:
+  redis_setting.password = SecretStr(redis_url.password)
+# Clear url so the KV fields above (including REDIS_PASSWORD) are actually used.
+redis_setting.url = None
 redis_setting.default_ttl = app_settings.redis_default_ttl
 redis_setting.max_connections = app_settings.redis_max_connections
 
@@ -29,7 +41,7 @@ async def lifespan(_app: FastAPI):
 
 
 def create_app():
-  
+
   app = FastAPI(
     title=app_settings.app_name,
     version=app_settings.app_version,
@@ -44,7 +56,14 @@ def create_app():
     SessionMiddleware,
     secret_key=app_settings.session_secret,
     same_site="lax",
-    https_only=False,  # False for local develepment
+    https_only=not app_settings.debug,
+  )
+  app.add_middleware(
+    CORSMiddleware,
+    allow_origins=app_settings.allowed_origins,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
   )
 
   app.include_router(api_router)
