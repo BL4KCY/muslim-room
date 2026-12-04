@@ -20,7 +20,7 @@ class UserBase(BaseModel):
 class UserCreate(BaseModel):
   picture_url: str | None = None
   fullname: FullName
-  username: Username | None = None
+  username: Username
   email: EmailStr
   password: str | None
 

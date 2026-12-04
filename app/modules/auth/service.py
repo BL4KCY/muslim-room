@@ -1,11 +1,11 @@
 import logging
+import re
 from typing import Annotated
 
 from authlib.integrations.base_client.errors import MismatchingStateError, OAuthError
 from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordRequestForm
 from redis_fastapi import AsyncRedisDep
-from sqlmodel import select
 
 from app.core.oauth import oauth
 from app.core.security import create_access_token, hash_password, verify_password
@@ -13,21 +13,45 @@ from app.dependences import SessionDep
 from app.modules.auth.schema import Token
 from app.modules.users.model import User
 from app.modules.users.schema import UserCreate
-from app.modules.users.service import create_new_user, get_user_by_email
+from app.modules.users.service import (
+  create_new_user,
+  get_user_by_email,
+  get_user_by_username,
+)
 from app.modules.users.types import JoinMethod
 
 credentials_exception = HTTPException(
-  status_code=status.HTTP_401_UNAUTHORIZED, detail="incorrect username or password"
+  status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid credentials"
 )
 
 logger = logging.getLogger("auth.oauth")
 
 
+def username_from_email(email: str, session: SessionDep) -> str:
+  """Build an unused username matching the Username pattern from an email."""
+  base = re.sub(r"[^a-zA-Z0-9_]", "_", email.split("@", 1)[0])[:20]
+  if not base or not base[0].isalpha():
+    base = f"u{base}"
+  base = base.ljust(3, "_")
+
+  candidate = base
+  suffix = 1
+  while get_user_by_username(candidate, session) is not None:
+    text = str(suffix)
+    candidate = f"{base[: 20 - len(text)]}{text}"
+    suffix += 1
+  return candidate
+
+
 async def get_token(
   user_form: Annotated[OAuth2PasswordRequestForm, Depends()], session: SessionDep
 ) -> Token:
-  # check if the user exists and may sign in with a password
-  userdb = session.exec(select(User).where(User.username == user_form.username)).first()
+  # Accept either an email address or a username as the identifier.
+  identifier = user_form.username
+  if "@" in identifier:
+    userdb = get_user_by_email(identifier, session)
+  else:
+    userdb = get_user_by_username(identifier, session)
 
   if userdb is None or not userdb.is_verified or not userdb.hashed_password:
     # Keep timing similar for unknown, unverified and passwordless accounts.
@@ -85,7 +109,7 @@ async def continue_with_google(
 
   created_user = await create_new_user(
     user_create=UserCreate(
-      username=None,
+      username=username_from_email(email, session),
       email=email,
       password=None,
       fullname=fullname,
@@ -98,12 +122,6 @@ async def continue_with_google(
   if not isinstance(created_user, User):
     raise RuntimeError("Google sign-in did not return a user record")
   userdb = created_user
-
-  # Give OAuth accounts a sub so they can authenticate like password accounts.
-  userdb.username = f"user_{userdb.id}"
-  session.add(userdb)
-  session.commit()
-  session.refresh(userdb)
 
   return Token(
     access_token=create_access_token(

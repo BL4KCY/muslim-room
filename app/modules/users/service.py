@@ -59,9 +59,7 @@ def check_user_existing(user_create: UserCreate, session: SessionDep):
       status.HTTP_409_CONFLICT,
       detail="email or username already registered",
     )
-  if user_create.username is not None and get_user_by_username(
-    user_create.username, session
-  ):
+  if get_user_by_username(user_create.username, session):
     raise HTTPException(
       status.HTTP_409_CONFLICT,
       detail="email or username already registered",

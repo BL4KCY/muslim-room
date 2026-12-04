@@ -48,12 +48,34 @@ def test_new_google_user_gets_usable_token(client, session, monkeypatch):
   assert response.status_code == 200
   token = response.json()["access_token"]
   user = session.exec(select(User)).one()
-  assert user.username == f"user_{user.id}"
+  assert user.username == "new"
   assert user.is_verified is True
   assert decode_access_token(token)["sub"] == user.username
 
   me = client.get("/api/v1/users/me", headers={"Authorization": f"Bearer {token}"})
   assert me.status_code == 200
+
+
+def test_google_username_collision_gets_suffix(client, session, monkeypatch):
+  session.add(
+    User(
+      fullname="Alice Smith",
+      username="alice",
+      email="taken@example.com",
+      hashed_password="hash",
+      is_verified=True,
+      join_method=JoinMethod.PASSWORD_OAUTH,
+      created_at=datetime.now(UTC),
+      updated_at=datetime.now(UTC),
+    )
+  )
+  session.commit()
+  stub_google(monkeypatch, {**DEFAULT_USERINFO, "email": "alice@example.com"})
+
+  response = client.get("/api/v1/auth/google/callback")
+  assert response.status_code == 200
+  users = session.exec(select(User)).all()
+  assert {user.username for user in users} == {"alice", "alice1"}
 
 
 def test_google_login_does_not_take_over_existing_account(client, session, monkeypatch):
