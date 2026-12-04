@@ -33,3 +33,7 @@ class UserRegistrationResponse(BaseModel):
   message: str
   email_sent: bool
   user_id: int
+
+
+class VerificationRequest(BaseModel):
+  code: str

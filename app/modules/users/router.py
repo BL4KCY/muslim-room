@@ -3,9 +3,10 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Security
 from redis_fastapi import AsyncRedisDep
 
+from app.core.rate_limit import make_rate_limit
 from app.dependences import SessionDep
 from app.modules.users.model import User
-from app.modules.users.schema import UserResponse
+from app.modules.users.schema import UserResponse, VerificationRequest
 from app.modules.users.service import get_current_user, verify_email_code
 
 router = APIRouter(prefix="/users", tags=["users"])
@@ -24,9 +25,15 @@ def my_profile(
   return current_user
 
 
-@router.get("/{user_id}/verify")
+verify_rate_limit = make_rate_limit(5, 60)
+
+
+@router.post("/{user_id}/verify", dependencies=[Depends(verify_rate_limit)])
 async def verify_email(
-  user_id: int, code: str, session: SessionDep, redis: AsyncRedisDep
+  user_id: int,
+  body: VerificationRequest,
+  session: SessionDep,
+  redis: AsyncRedisDep,
 ):
-  await verify_email_code(user_id, code, session, redis)
+  await verify_email_code(user_id, body.code, session, redis)
   return {"message": f"User {user_id} verified successfully"}
