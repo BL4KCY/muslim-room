@@ -6,8 +6,13 @@ from redis.asyncio import Redis
 from redis.exceptions import RedisError
 
 from app.core.config import get_settings
+from app.modules.realtime.access import get_access_checker
 from app.modules.realtime.manager import manager
-from app.modules.realtime.publisher import ACCESS_REVOKED, CHANNEL_PREFIX
+from app.modules.realtime.publisher import (
+  ACCESS_CHANGED,
+  ACCESS_REVOKED,
+  CHANNEL_PREFIX,
+)
 
 ROOM_PATTERN = f"{CHANNEL_PREFIX}*"
 RETRY_DELAY_SECONDS = 5
@@ -29,11 +34,13 @@ async def deliver(raw: str) -> None:
     # One bad event must not kill the subscriber.
     print(f"Ignoring bad event: {raw!r}")
     return
-  if revoked_user is None:
-    await manager.broadcast(room, envelope)
-  else:
-    # An instruction for the server: it is not forwarded to the other members.
+  # The access events are instructions for the server: they are not forwarded.
+  if revoked_user is not None:
     await manager.revoke(room, revoked_user)
+  elif envelope.get("type") == ACCESS_CHANGED:
+    await manager.recheck(room, get_access_checker())
+  else:
+    await manager.broadcast(room, envelope)
 
 
 async def start_subscriber() -> None:
@@ -46,6 +53,8 @@ async def start_subscriber() -> None:
     try:
       await pubsub.psubscribe(ROOM_PATTERN)
       print(f"Subscribed to '{ROOM_PATTERN}'")
+      # A revocation may have been published while we were not listening.
+      await manager.recheck_all(get_access_checker())
 
       # Waits without blocking the rest of the app
       async for message in pubsub.listen():
