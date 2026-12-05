@@ -4,9 +4,9 @@ import jwt
 from pwdlib import PasswordHash
 
 from app.core.config import get_settings
-from app.modules.auth.schema import Token
 
 password_hash = PasswordHash.recommended()
+TOKEN_ALGORITHM = "HS256"
 
 
 def hash_password(password: str) -> str:
@@ -17,8 +17,22 @@ def verify_password(plain_password: str, hashed_password: str) -> bool:
   return password_hash.verify(plain_password, hashed_password)
 
 
-def create_access_token(pyload: dict) -> Token:
+def create_access_token(payload: dict) -> str:
   settings = get_settings()
-  expire = datetime.now(UTC) + timedelta(minutes=settings.access_token_expire_minutes)
-  pyload.update({"exp": expire})
-  return jwt.encode(pyload, settings.secret_key.get_secret_value(), settings.algorithm)
+  issued_at = datetime.now(UTC)
+  claims = {
+    **payload,
+    "iat": issued_at,
+    "exp": issued_at + timedelta(minutes=settings.access_token_expire_minutes),
+  }
+  return jwt.encode(claims, settings.secret_key.get_secret_value(), TOKEN_ALGORITHM)
+
+
+def decode_access_token(token: str) -> dict:
+  settings = get_settings()
+  return jwt.decode(
+    token,
+    settings.secret_key.get_secret_value(),
+    algorithms=[TOKEN_ALGORITHM],
+    options={"require": ["exp", "sub"]},
+  )

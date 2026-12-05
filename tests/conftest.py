@@ -1,0 +1,75 @@
+from collections.abc import Iterator
+
+import pytest
+from fastapi.testclient import TestClient
+from redis_fastapi import get_async_redis
+from sqlalchemy.pool import StaticPool
+from sqlmodel import Session, SQLModel, create_engine
+
+from app.app import app
+from app.db.database import get_session
+
+
+class FakeRedis:
+  def __init__(self) -> None:
+    self.data: dict[str, str | bytes | int] = {}
+    self.expiries: dict[str, int] = {}
+
+  async def set(self, key: str, value: str, ex: int | None = None) -> None:
+    self.data[key] = value
+
+  async def get(self, key: str) -> str | bytes | None:
+    return self.data.get(key)
+
+  async def delete(self, key: str) -> None:
+    self.data.pop(key, None)
+
+  async def getdel(self, key: str) -> str | bytes | int | None:
+    value = self.data.pop(key, None)
+    self.expiries.pop(key, None)
+    return value
+
+  async def incr(self, key: str) -> int:
+    value = int(self.data.get(key, 0)) + 1
+    self.data[key] = value
+    return value
+
+  async def expire(self, key: str, seconds: int) -> None:
+    if key in self.data:
+      self.expiries[key] = seconds
+
+
+@pytest.fixture
+def engine() -> Iterator:
+  engine = create_engine(
+    "sqlite://",
+    connect_args={"check_same_thread": False},
+    poolclass=StaticPool,
+  )
+  SQLModel.metadata.create_all(engine)
+  yield engine
+  SQLModel.metadata.drop_all(engine)
+  engine.dispose()
+
+
+@pytest.fixture
+def session(engine) -> Iterator[Session]:
+  with Session(engine) as session:
+    yield session
+
+
+@pytest.fixture
+def redis() -> FakeRedis:
+  return FakeRedis()
+
+
+@pytest.fixture
+def client(session: Session, redis: FakeRedis) -> Iterator[TestClient]:
+  def override_get_session() -> Iterator[Session]:
+    yield session
+
+  app.dependency_overrides[get_session] = override_get_session
+  app.dependency_overrides[get_async_redis] = lambda: redis
+  with TestClient(app) as test_client:
+    yield test_client
+  app.dependency_overrides.clear()
