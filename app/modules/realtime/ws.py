@@ -3,6 +3,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, WebSocket, WebSocketDisconnect, status
 from fastapi.responses import HTMLResponse
+from redis.exceptions import RedisError
 
 from app.modules.realtime.access import AccessChecker, get_access_checker
 from app.modules.realtime.exceptions import (
@@ -10,6 +11,7 @@ from app.modules.realtime.exceptions import (
   UnresponsiveConnection,
 )
 from app.modules.realtime.manager import manager
+from app.modules.realtime.publisher import publish
 from app.modules.realtime.service import authenticate, receive_alive
 
 router = APIRouter(prefix="/ws", tags=["realtime"])
@@ -68,7 +70,7 @@ html = """
             send({type: "heartbeat"});   // any message proves we are alive
           } else if (msg.type === "joined" && joined.indexOf(msg.room) < 0) {
             joined.push(msg.room);
-          } else if (msg.type === "left") {
+          } else if (msg.type === "left" || msg.type === "access_revoked") {
             joined = joined.filter(function(r) { return r !== msg.room; });
           }
           if (msg.type !== "heartbeat_ack") log(e.data);
@@ -127,6 +129,7 @@ async def rooms(
   try:
     # Authenticate once, before the loop. Only authenticated users get past here.
     user = await authenticate(websocket)
+    manager.set_user(websocket, user.uid)
     await websocket.send_json({"type": "authenticated", "uid": user.uid})
 
     while True:
@@ -154,9 +157,14 @@ async def rooms(
         if not manager.is_member(websocket, room):
           await websocket.send_json({"type": "error", "detail": "join the room first"})
         else:
-          await manager.broadcast(
-            room, {"type": "message", "room": room, "data": msg.get("data")}
-          )
+          # Publish only: the subscriber broadcasts it, here and on other servers.
+          envelope = {"type": "message", "room": room, "data": msg.get("data")}
+          try:
+            await publish(websocket.app.state.publisher, room, envelope)
+          except RedisError:
+            await websocket.send_json(
+              {"type": "error", "detail": "message could not be delivered"}
+            )
       else:
         await websocket.send_json({"type": "error", "detail": "unknown type"})
   except WebSocketDisconnect:

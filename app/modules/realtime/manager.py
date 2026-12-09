@@ -9,15 +9,21 @@ class ConnectionManager:
     self.rooms: dict[str, set[WebSocket]] = {}
     # connection -> rooms it joined (used to clean up on disconnect)
     self.memberships: dict[WebSocket, set[str]] = {}
+    # connection -> id of the authenticated user (used to revoke access)
+    self.users: dict[WebSocket, int] = {}
 
   async def connect(self, websocket: WebSocket) -> None:
     await websocket.accept()
     self.memberships[websocket] = set()
 
   def disconnect(self, websocket: WebSocket) -> None:
-    # Safe to call twice: pop() returns an empty set the second time.
+    # Safe to call twice: pop() returns a default the second time.
+    self.users.pop(websocket, None)
     for room in self.memberships.pop(websocket, set()):
       self._remove_from_room(websocket, room)
+
+  def set_user(self, websocket: WebSocket, user_id: int) -> None:
+    self.users[websocket] = user_id
 
   def join(self, websocket: WebSocket, room: str) -> None:
     self.rooms.setdefault(room, set()).add(websocket)
@@ -39,9 +45,20 @@ class ConnectionManager:
         # Dead socket: drop it so it doesn't stay in the room forever.
         self.disconnect(connection)
 
+  async def revoke(self, room: str, user_id: int) -> None:
+    """Remove all of a user's connections from a room and tell them."""
+    targets = [ws for ws in self.rooms.get(room, ()) if self.users.get(ws) == user_id]
+    # Remove them all first, so nothing is delivered to them while we notify.
+    for connection in targets:
+      self.leave(connection, room)
+    for connection in targets:
+      try:
+        await connection.send_json({"type": "access_revoked", "room": room})
+      except Exception:
+        self.disconnect(connection)
+
   def _remove_from_room(self, websocket: WebSocket, room: str) -> None:
     connections = self.rooms.get(room)
-    print(connections)
     if connections is None:
       return
     connections.discard(websocket)
