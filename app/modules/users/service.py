@@ -1,19 +1,16 @@
+from hashlib import sha256
 from secrets import compare_digest
 from typing import Annotated
 
-import jwt
 from fastapi import Depends, HTTPException, status
-from fastapi.security import (
-  OAuth2AuthorizationCodeBearer,
-  OAuth2PasswordBearer,
-)
+from fastapi.security import OAuth2PasswordBearer, SecurityScopes
 from jwt.exceptions import InvalidTokenError
 from pydantic import EmailStr, ValidationError
 from redis_fastapi import AsyncRedisDep
 from sqlmodel import select
 
 from app.core.config import get_settings
-from app.core.security import hash_password
+from app.core.security import decode_access_token, hash_password
 from app.dependences import SessionDep
 from app.exceptions.credentials import (
   CredentialsException,
@@ -38,29 +35,34 @@ def verification_code_key(user_id: int) -> str:
   return f"{app_settings.redis_prefix}email_verification:{user_id}"
 
 
-#****************************| get user by email |****************************#
+def verification_code_digest(code: str) -> str:
+  return sha256(code.encode()).hexdigest()
+
+
+# ****************************| get user by email |****************************#
 def get_user_by_email(email: EmailStr, session: SessionDep) -> User:
   statement = select(User).where(User.email == email)
   return session.exec(statement).first()
 
-#****************************| get user by username |****************************#
+
+# ****************************| get user by username |****************************#
 def get_user_by_username(username: Username, session: SessionDep) -> User:
   statement = select(User).where(User.username == username)
   return session.exec(statement).first()
 
-#****************************| check user existing |****************************#
+
+# ****************************| check user existing |****************************#
 def check_user_existing(user_create: UserCreate, session: SessionDep):
-  # email check
+  # Same detail for both fields: don't reveal which one is taken.
   if get_user_by_email(user_create.email, session):
     raise HTTPException(
       status.HTTP_409_CONFLICT,
-      detail=f"email: {user_create.email} already registered",
+      detail="email or username already registered",
     )
-  # username check
   if get_user_by_username(user_create.username, session):
     raise HTTPException(
       status.HTTP_409_CONFLICT,
-      detail=f"username: {user_create.username} already registered",
+      detail="email or username already registered",
     )
 
 
@@ -69,10 +71,14 @@ async def create_new_user(
   session: SessionDep,
   redis: AsyncRedisDep,
   join_by: JoinMethod = JoinMethod.PASSWORD_OAUTH,
-) -> UserResponse:
+) -> UserResponse | UserRegistrationResponse | User:
   is_join_by_pass = join_by == JoinMethod.PASSWORD_OAUTH
 
   if is_join_by_pass:
+    if not user_create.password:
+      raise HTTPException(
+        status.HTTP_422_UNPROCESSABLE_ENTITY, detail="password required"
+      )
     check_user_existing(user_create, session)
 
   new_userdb = User(
@@ -95,16 +101,20 @@ async def create_new_user(
   verification_code = generate_verification_code()
   redis_key = verification_code_key(new_userdb.id)
   ttl_seconds = int(app_settings.verification_code_expiration_time.total_seconds())
-  await redis.set(redis_key, verification_code, ex=ttl_seconds)
+  await redis.set(
+    redis_key, verification_code_digest(verification_code), ex=ttl_seconds
+  )
   session.commit()
   session.refresh(new_userdb)
 
   try:
     await send_verification_email(
-      new_userdb.id, new_userdb.email, verification_code
+      new_userdb.id, new_userdb.username, new_userdb.email, verification_code
     )
   except Exception as e:
     await redis.delete(redis_key)
+    session.delete(new_userdb)
+    session.commit()
     raise FailedEmailVerificationException(e)  # noqa: B904
 
   return UserRegistrationResponse(
@@ -118,14 +128,13 @@ async def verify_email_code(
   user_id: int, code: str, session: SessionDep, redis: AsyncRedisDep
 ) -> None:
   redis_key = verification_code_key(user_id)
-  stored_code = await redis.get(redis_key)
-  if stored_code is None:
+  stored_digest = await redis.get(redis_key)
+  if stored_digest is None:
     raise InvalidVerificationCodeException()
 
-  stored_code_text = (
-    stored_code.decode() if isinstance(stored_code, bytes) else stored_code
-  )
-  if not compare_digest(stored_code_text, code):
+  if isinstance(stored_digest, bytes):
+    stored_digest = stored_digest.decode()
+  if not compare_digest(stored_digest, verification_code_digest(code)):
     raise InvalidVerificationCodeException()
 
   userdb = session.get(User, user_id)
@@ -142,31 +151,27 @@ async def verify_email_code(
 oauth2_scheme = OAuth2PasswordBearer(
   tokenUrl="/api/v1/auth/token",
   scopes={"me": "Read information about the current user.", "items": "Read items."},
-  auto_error=False
-)
-
-oauth2_scheme_google = OAuth2AuthorizationCodeBearer(
-  authorizationUrl="https://google.com",
-  tokenUrl="/api/v1/auth/google/callback",
-  scheme_name="Google Login",
   auto_error=False,
 )
 
-#****************************| get current user |****************************#
+
+# ****************************| get current user |****************************#
 def get_current_user(
   token: Annotated[str, Depends(oauth2_scheme)],
+  security_scopes: SecurityScopes,
   session: SessionDep,
-) -> UserResponse:
+) -> User:
   try:
-    token_data: TokenData
-    pyload = jwt.decode(
-      token, app_settings.secret_key.get_secret_value(), app_settings.algorithm
+    payload = decode_access_token(token)
+    token_data = TokenData(
+      username=payload.get("sub"), scopes=payload.get("scopes", [])
     )
-    token_data = TokenData(username=pyload.get("sub"), scopes=pyload.get("scopes", []))
     if not token_data.username:
       raise CredentialsException()
+    if not set(security_scopes.scopes).issubset(token_data.scopes):
+      raise CredentialsException()
   except (InvalidTokenError, ValidationError):
-    raise CredentialsException()  # noqa: B904
+    raise CredentialsException() from None
   userdb = session.exec(
     select(User).where(User.username == token_data.username)
   ).first()
