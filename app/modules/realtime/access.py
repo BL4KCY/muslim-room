@@ -1,11 +1,9 @@
 from dataclasses import dataclass, field
-from typing import Protocol
 
+from app.modules.playlists.access import DbAccessChecker
+from app.modules.realtime.access_protocol import AccessChecker
 
-class AccessChecker(Protocol):
-  """Answers one question: may this user view this room?"""
-
-  async def can_view(self, user_id: int, room: str) -> bool: ...
+__all__ = ["AccessChecker", "FakeAccessChecker", "get_access_checker"]
 
 
 @dataclass
@@ -25,7 +23,7 @@ def _default_playlists() -> dict[int, FakePlaylist]:
 
 
 class FakeAccessChecker:
-  """In-memory rules, used until the real playlist/event lookups exist."""
+  """In-memory rules, handy for tests and for trying the gateway alone."""
 
   def __init__(self, playlists: dict[int, FakePlaylist] | None = None):
     self.playlists = _default_playlists() if playlists is None else playlists
@@ -43,9 +41,8 @@ class FakeAccessChecker:
     )
 
 
-_checker = FakeAccessChecker()
+_checker = DbAccessChecker()
 
 
 def get_access_checker() -> AccessChecker:
-  # The one place to change when the real (HTTP) checker arrives.
   return _checker

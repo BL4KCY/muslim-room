@@ -1,4 +1,10 @@
+import logging
+
 from fastapi import WebSocket
+
+from app.modules.realtime.access_protocol import AccessChecker
+
+logger = logging.getLogger("realtime.manager")
 
 
 class ConnectionManager:
@@ -56,6 +62,23 @@ class ConnectionManager:
         await connection.send_json({"type": "access_revoked", "room": room})
       except Exception:
         self.disconnect(connection)
+
+  async def recheck(self, room: str, checker: AccessChecker) -> None:
+    """Remove every member of a room who may no longer view it."""
+    user_ids = {self.users[ws] for ws in self.rooms.get(room, ()) if ws in self.users}
+    for user_id in user_ids:
+      try:
+        allowed = await checker.can_view(user_id, room)
+      except Exception:
+        # If we cannot check, we do not keep sending: fail closed.
+        logger.exception("access check failed for user %s in %s", user_id, room)
+        allowed = False
+      if not allowed:
+        await self.revoke(room, user_id)
+
+  async def recheck_all(self, checker: AccessChecker) -> None:
+    for room in list(self.rooms):
+      await self.recheck(room, checker)
 
   def _remove_from_room(self, websocket: WebSocket, room: str) -> None:
     connections = self.rooms.get(room)

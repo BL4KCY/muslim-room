@@ -34,8 +34,6 @@ redis_setting.max_connections = app_settings.redis_max_connections
 @asynccontextmanager
 async def lifespan(app: FastAPI):
   # Startup
-  ## resend
-  resend.api_key = app_settings.smtp_resend_apikey
   ## Redis publisher: one client shared by all connections
   app.state.publisher = create_publisher()
   ## Redis subscriber: runs in the background while the app serves requests
@@ -46,9 +44,8 @@ async def lifespan(app: FastAPI):
   with suppress(asyncio.CancelledError):
     await subscriber_task
   await app.state.publisher.aclose()
-
+  
 def create_app():
-
   app = FastAPI(
     title=app_settings.app_name,
     version=app_settings.app_version,

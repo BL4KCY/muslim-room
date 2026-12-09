@@ -143,8 +143,15 @@ async def rooms(
         await websocket.send_json({"type": "error", "detail": "room is required"})
       elif kind == "join":
         # Same answer for "forbidden" and "does not exist": don't leak private rooms.
-        if await checker.can_view(user.uid, room):
+        allowed = await checker.can_view(user.uid, room)
+        if allowed:
           manager.join(websocket, room)
+          # Check again: access may have been removed while we were checking,
+          # before this socket was in the room for the revocation to find it.
+          allowed = await checker.can_view(user.uid, room)
+          if not allowed:
+            manager.leave(websocket, room)
+        if allowed:
           await websocket.send_json({"type": "joined", "room": room})
         else:
           await websocket.send_json(

@@ -1,0 +1,362 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Playlist test page</title>
+  <style>
+    body { font-family: sans-serif; max-width: 760px; margin: 20px auto; }
+    section { border-top: 1px solid #ccc; padding: 8px 0; }
+    li { margin: 4px 0; }
+    #log { font: 12px monospace; color: #555; max-height: 160px; overflow: auto; }
+    .hidden { display: none; }
+  </style>
+</head>
+<body>
+  <h1>Playlist test page</h1>
+
+  <form id="login">
+    <input id="username" placeholder="username" autocomplete="username" required>
+    <input id="password" type="password" placeholder="password" required>
+    <button>Log in</button>
+    <span id="who"></span>
+  </form>
+
+  <div id="app" class="hidden">
+    <section>
+      <h2>Playlists</h2>
+      <form id="create">
+        <input id="newName" placeholder="name" maxlength="100" required>
+        <select id="newVisibility">
+          <option value="public">public</option>
+          <option value="private">private</option>
+        </select>
+        <select id="newLicense">
+          <option value="everyone">everyone can edit</option>
+          <option value="invited">only allowed people edit</option>
+        </select>
+        <button>Create</button>
+      </form>
+      <ul id="playlists"></ul>
+      <button id="refresh" type="button">Refresh list</button>
+    </section>
+
+    <section id="current" class="hidden">
+      <h2 id="title"></h2>
+      <p id="info"></p>
+
+      <div id="owner">
+        <form id="settings">
+          <select id="visibility">
+            <option value="public">public</option>
+            <option value="private">private</option>
+          </select>
+          <select id="license">
+            <option value="everyone">everyone can edit</option>
+            <option value="invited">only allowed people edit</option>
+          </select>
+          <button>Save settings</button>
+          <button id="remove" type="button">Delete playlist</button>
+        </form>
+        <form id="invite">
+          <input id="guest" placeholder="username to invite" required>
+          <label><input id="guestEdit" type="checkbox"> can add tracks</label>
+          <button>Invite / update</button>
+        </form>
+        <ul id="invites"></ul>
+      </div>
+
+      <form id="add">
+        <input id="search" placeholder="search reciter">
+        <button id="find" type="button">Search</button>
+        <select id="reciter"></select>
+        <select id="moshaf"></select>
+        <select id="surah"></select>
+        <button>Add track</button>
+      </form>
+
+      <ol id="tracks"></ol>
+      <p id="playing"></p>
+      <audio id="player" controls></audio>
+    </section>
+
+    <section><h3>Log</h3><div id="log"></div></section>
+  </div>
+
+  <script>
+    // The token lives only in memory. All text is inserted with textContent.
+    const API = "/api/v1";
+    const $ = (id) => document.getElementById(id);
+    let token = null;
+    let playlist = null;      // the playlist on screen
+    let playingId = null;
+    let ws = null;
+    let heartbeat = null;
+    let moshafs = [];
+
+    function log(text) {
+      const line = document.createElement("div");
+      line.textContent = new Date().toLocaleTimeString() + "  " + text;
+      $("log").prepend(line);
+    }
+
+    async function api(method, path, body) {
+      const headers = { Authorization: "Bearer " + token };
+      if (body !== undefined) headers["Content-Type"] = "application/json";
+      const response = await fetch(API + path, {
+        method, headers, body: body === undefined ? undefined : JSON.stringify(body),
+      });
+      const data = response.status === 204 ? null : await response.json().catch(() => null);
+      if (!response.ok) {
+        const detail = data && data.detail ? JSON.stringify(data.detail) : response.statusText;
+        const error = new Error(response.status + " " + detail);
+        error.status = response.status;
+        throw error;
+      }
+      return data;
+    }
+
+    // Run an action and show its error instead of failing silently.
+    function guard(action) {
+      return async (event) => {
+        if (event) event.preventDefault();
+        try { await action(); } catch (error) { log(error.message); }
+      };
+    }
+
+    function button(label, action) {
+      const element = document.createElement("button");
+      element.type = "button";
+      element.textContent = label;
+      element.onclick = guard(action);
+      return element;
+    }
+
+    function option(value, label) {
+      const element = document.createElement("option");
+      element.value = value;
+      element.textContent = label;
+      return element;
+    }
+
+    $("login").onsubmit = guard(async () => {
+      const response = await fetch(API + "/auth/token", {
+        method: "POST",
+        body: new URLSearchParams({ username: $("username").value, password: $("password").value }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail);
+      token = data.access_token;
+      $("password").value = "";
+      $("who").textContent = "logged in as " + $("username").value;
+      $("app").classList.remove("hidden");
+      close();
+      connect();
+      await loadList();
+      await searchReciters();
+    });
+
+    async function loadList() {
+      const items = await api("GET", "/playlists");
+      $("playlists").replaceChildren(...items.map((item) => {
+        const row = document.createElement("li");
+        row.append(button(item.name, () => open(item.id)),
+                   " (" + item.visibility + ", " + item.edit_license + ")");
+        return row;
+      }));
+    }
+
+    $("refresh").onclick = guard(loadList);
+
+    $("create").onsubmit = guard(async () => {
+      const created = await api("POST", "/playlists", {
+        name: $("newName").value,
+        visibility: $("newVisibility").value,
+        edit_license: $("newLicense").value,
+      });
+      $("newName").value = "";
+      await loadList();
+      await open(created.id);
+    });
+
+    async function open(id) {
+      if (playlist && playlist.id !== id) send({ type: "leave", room: room(playlist.id) });
+      render(await api("GET", "/playlists/" + id));
+      send({ type: "join", room: room(id) });
+    }
+
+    function close() {
+      playlist = null;
+      playingId = null;
+      $("player").pause();
+      $("player").removeAttribute("src");
+      $("current").classList.add("hidden");
+    }
+
+    async function reload() {
+      if (!playlist) return;
+      try {
+        render(await api("GET", "/playlists/" + playlist.id));
+      } catch (error) {
+        if (error.status !== 404) throw error;
+        close();
+        log("this playlist is no longer available");
+        await loadList();
+      }
+    }
+
+    function render(data) {
+      playlist = data;
+      $("current").classList.remove("hidden");
+      $("title").textContent = data.name;
+      $("info").textContent = data.visibility + ", " + data.edit_license +
+        ", version " + data.version + (data.can_edit ? ", you can edit" : ", listen only");
+      $("owner").classList.toggle("hidden", !data.is_owner);
+      $("add").classList.toggle("hidden", !data.can_edit);
+      $("visibility").value = data.visibility;
+      $("license").value = data.edit_license;
+      $("tracks").replaceChildren(...data.tracks.map(trackRow));
+      if (data.is_owner) guard(loadInvites)();
+    }
+
+    function trackRow(track, index) {
+      const row = document.createElement("li");
+      row.append(track.title + " — " + track.reciter_name + " ", button("Play", () => play(track.id)));
+      if (!playlist.can_edit) return row;
+      const base = "/playlists/" + playlist.id + "/tracks/" + track.id;
+      const tracks = playlist.tracks;
+      const move = async (after) => render(await api("POST", base + "/move", { after_track_id: after }));
+      if (index > 0) row.append(button("Up", () => move(index > 1 ? tracks[index - 2].id : null)));
+      if (index < tracks.length - 1) row.append(button("Down", () => move(tracks[index + 1].id)));
+      row.append(button("Remove", async () => render(await api("DELETE", base))));
+      return row;
+    }
+
+    async function play(id) {
+      const track = playlist.tracks.find((item) => item.id === id);
+      if (!track) return;
+      playingId = id;
+      $("playing").textContent = "Playing: " + track.title + " — " + track.reciter_name;
+      $("player").src = track.audio_url;
+      await $("player").play();
+    }
+
+    $("player").onended = guard(async () => {
+      if (!playlist) return;
+      const next = playlist.tracks.findIndex((item) => item.id === playingId) + 1;
+      if (next < playlist.tracks.length) await play(playlist.tracks[next].id);
+    });
+
+    $("settings").onsubmit = guard(async () => {
+      render(await api("PATCH", "/playlists/" + playlist.id, {
+        visibility: $("visibility").value, edit_license: $("license").value,
+      }));
+      await loadList();
+    });
+
+    $("remove").onclick = guard(async () => {
+      if (!confirm("Delete this playlist?")) return;
+      await api("DELETE", "/playlists/" + playlist.id);
+      close();
+      await loadList();
+    });
+
+    async function loadInvites() {
+      const id = playlist.id;
+      const invites = await api("GET", "/playlists/" + id + "/invites");
+      $("invites").replaceChildren(...invites.map((invite) => {
+        const row = document.createElement("li");
+        row.append(invite.username + (invite.can_edit ? " (can add) " : " (listen only) "),
+          button("Remove", async () => {
+            await api("DELETE", "/playlists/" + id + "/invites/" + invite.user_id);
+            await reload();
+          }));
+        return row;
+      }));
+    }
+
+    $("invite").onsubmit = guard(async () => {
+      await api("PUT", "/playlists/" + playlist.id + "/invites", {
+        username: $("guest").value, can_edit: $("guestEdit").checked,
+      });
+      $("guest").value = "";
+      await reload();
+    });
+
+    async function searchReciters() {
+      const reciters = await api("GET", "/music/reciters?search=" + encodeURIComponent($("search").value));
+      $("reciter").replaceChildren(...reciters.map((item) => option(item.id, item.name)));
+      await loadReciter();
+    }
+
+    async function loadReciter() {
+      const id = $("reciter").value;
+      moshafs = id ? (await api("GET", "/music/reciters/" + id)).moshafs : [];
+      $("moshaf").replaceChildren(...moshafs.map((item) => option(item.id, item.name)));
+      loadSurahs();
+    }
+
+    function loadSurahs() {
+      const moshaf = moshafs.find((item) => String(item.id) === $("moshaf").value);
+      const surahs = moshaf ? moshaf.surahs : [];
+      $("surah").replaceChildren(...surahs.map((s) => option(s.number, s.number + ". " + s.name)));
+    }
+
+    $("find").onclick = guard(searchReciters);
+    $("reciter").onchange = guard(loadReciter);
+    $("moshaf").onchange = loadSurahs;
+
+    $("add").onsubmit = guard(async () => {
+      render(await api("POST", "/playlists/" + playlist.id + "/tracks", {
+        reciter_id: Number($("reciter").value),
+        moshaf_id: Number($("moshaf").value),
+        surah_number: Number($("surah").value),
+      }));
+    });
+
+    // ------------------------------------------------------------ live updates
+    const room = (id) => "playlist:" + id;
+
+    function send(message) {
+      if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(message));
+    }
+
+    function connect() {
+      if (ws) { ws.onclose = null; ws.close(); }
+      clearInterval(heartbeat);
+      const scheme = location.protocol === "https:" ? "wss://" : "ws://";
+      ws = new WebSocket(scheme + location.host + API + "/ws/rooms");
+      ws.onopen = () => send({ type: "auth", token });
+      ws.onmessage = (event) => {
+        const message = JSON.parse(event.data);
+        guard(() => handle(message))();
+      };
+      ws.onclose = () => {
+        clearInterval(heartbeat);
+        log("live connection lost, retrying in 5s");
+        setTimeout(connect, 5000);
+      };
+    }
+
+    async function handle(message) {
+      if (message.type === "authenticated") {
+        heartbeat = setInterval(() => send({ type: "heartbeat" }), 25000);
+        if (playlist) {          // after a reconnect: re-join and catch up
+          send({ type: "join", room: room(playlist.id) });
+          await reload();
+        }
+      } else if (message.type === "ping") {
+        send({ type: "heartbeat" });
+      } else if (message.type === "playlist.updated") {
+        log(message.room + " " + message.data.action + " (version " + message.version + ")");
+        if (playlist && message.room === room(playlist.id)) await reload();
+      } else if (message.type === "access_revoked") {
+        log("your access to " + message.room + " was removed");
+        if (playlist && message.room === room(playlist.id)) close();
+        await loadList();
+      } else if (message.type === "error") {
+        log("live: " + message.detail);
+      }
+    }
+  </script>
+</body>
+</html>

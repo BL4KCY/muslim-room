@@ -5,6 +5,11 @@ from sqlalchemy import engine_from_config, pool
 from sqlmodel import SQLModel
 
 from app.core.config import get_settings
+from app.modules.playlists.model import (  # noqa: F401
+  Playlist,
+  PlaylistInvite,
+  PlaylistTrack,
+)
 from app.modules.users.model import User  # noqa: F401
 
 # this is the Alembic Config object, which provides
