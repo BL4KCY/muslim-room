@@ -44,10 +44,8 @@ async def lifespan(app: FastAPI):
   with suppress(asyncio.CancelledError):
     await subscriber_task
   await app.state.publisher.aclose()
-
-
+  
 def create_app():
-
   app = FastAPI(
     title=app_settings.app_name,
     version=app_settings.app_version,
