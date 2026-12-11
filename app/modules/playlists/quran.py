@@ -42,7 +42,7 @@ class TrackSource(BaseModel):
   audio_url: str
 
 
-class MusicCatalog(Protocol):
+class QuranCatalog(Protocol):
   async def search_reciters(self, search: str) -> list[Reciter]: ...
 
   async def get_reciter(self, reciter_id: int) -> ReciterDetail: ...
@@ -150,8 +150,8 @@ class Mp3QuranCatalog:
 _catalog = Mp3QuranCatalog()
 
 
-def get_music_catalog() -> MusicCatalog:
+def get_quran_catalog() -> QuranCatalog:
   return _catalog
 
 
-MusicDep = Annotated[MusicCatalog, Depends(get_music_catalog)]
+QuranDep = Annotated[QuranCatalog, Depends(get_quran_catalog)]

@@ -30,6 +30,10 @@ class PlaylistSummary(BaseModel):
   visibility: Visibility
   edit_license: EditLicense
   version: int
+  # Per user: filled in by the service, not stored on the playlist.
+  is_favourite: bool = False
+  # Owner plus invited users. Filled in by the service.
+  member_count: int = 1
 
 
 class TrackOut(BaseModel):
@@ -44,6 +48,8 @@ class TrackOut(BaseModel):
   audio_url: str
   position: int
   added_by: int | None
+  # None when the user was deleted. Filled in by the service.
+  added_by_username: str | None = None
 
 
 class PlaylistDetail(PlaylistSummary):

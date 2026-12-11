@@ -9,7 +9,7 @@ from app.core.security import create_access_token
 from app.modules.playlists import repository
 from app.modules.playlists.access import DbAccessChecker
 from app.modules.playlists.events import get_publisher
-from app.modules.playlists.music import TrackSource, get_music_catalog
+from app.modules.playlists.quran import TrackSource, get_quran_catalog
 from app.modules.users.model import User
 from app.modules.users.types import JoinMethod
 
@@ -35,7 +35,7 @@ class FakeCatalog:
 def publisher(client):
   fake = FakePublisher()
   app.dependency_overrides[get_publisher] = lambda: fake
-  app.dependency_overrides[get_music_catalog] = FakeCatalog
+  app.dependency_overrides[get_quran_catalog] = FakeCatalog
   return fake
 
 
@@ -87,6 +87,84 @@ def invite(client, users, playlist_id, name, can_edit):
 
 def surahs(response) -> list[int]:
   return [track["surah_number"] for track in response.json()["tracks"]]
+
+
+def test_favourites_are_per_user(client, users, publisher):
+  playlist_id = make(client, users)
+  alice, bob = users["alice"]["headers"], users["bob"]["headers"]
+
+  assert client.put(f"{URL}/{playlist_id}/favourite", headers=bob).json()[
+    "is_favourite"
+  ]
+  # Idempotent.
+  assert client.put(f"{URL}/{playlist_id}/favourite", headers=bob).status_code == 200
+
+  def flag(headers):
+    return client.get(URL, headers=headers).json()[0]["is_favourite"]
+
+  assert flag(bob) is True
+  assert flag(alice) is False
+  # No version bump and no realtime event.
+  assert client.get(f"{URL}/{playlist_id}", headers=bob).json()["version"] == 0
+  assert publisher.sent == []
+
+  assert not client.delete(f"{URL}/{playlist_id}/favourite", headers=bob).json()[
+    "is_favourite"
+  ]
+  assert flag(bob) is False
+
+
+def test_list_is_ordered_favourites_private_public(client, users, publisher):
+  alice, bob = users["alice"]["headers"], users["bob"]["headers"]
+  pub_a = make(client, users, name="A")
+  priv_b = make(client, users, name="B", visibility="private")
+  pub_c = make(client, users, name="C")
+  pub_d = make(client, users, name="D")
+  assert invite(client, users, priv_b, "bob", False).status_code == 200
+  client.put(f"{URL}/{pub_a}/favourite", headers=bob)
+
+  def order(headers):
+    return [item["id"] for item in client.get(URL, headers=headers).json()]
+
+  # bob: favourite, then the private one he is invited to, then public newest first
+  assert order(bob) == [pub_a, priv_b, pub_d, pub_c]
+  # alice has no favourites: private first, then public newest first
+  assert order(alice) == [priv_b, pub_d, pub_c, pub_a]
+
+
+def test_member_count_is_owner_plus_invites(client, users, publisher):
+  playlist_id = make(client, users)
+  alice, bob = users["alice"]["headers"], users["bob"]["headers"]
+
+  def counts(headers):
+    detail = client.get(f"{URL}/{playlist_id}", headers=headers).json()
+    listed = client.get(URL, headers=headers).json()[0]
+    return detail["member_count"], listed["member_count"]
+
+  assert counts(alice) == (1, 1)
+  invite(client, users, playlist_id, "bob", False)
+  invite(client, users, playlist_id, "carol", True)
+  assert counts(alice) == (3, 3)
+  assert counts(bob) == (3, 3)
+  client.delete(f"{URL}/{playlist_id}/invites/{users['carol']['id']}", headers=alice)
+  assert counts(alice) == (2, 2)
+
+
+def test_tracks_show_who_added_them(client, users, publisher):
+  playlist_id = make(client, users)
+  add(client, users, playlist_id, who="alice", surah=1)
+  response = add(client, users, playlist_id, who="bob", surah=2)
+  tracks = response.json()["tracks"]
+  assert [t["added_by_username"] for t in tracks] == ["alice", "bob"]
+  assert tracks[1]["added_by"] == users["bob"]["id"]
+
+
+def test_cannot_favourite_a_hidden_playlist(client, users, publisher):
+  playlist_id = make(client, users, visibility="private")
+  response = client.put(
+    f"{URL}/{playlist_id}/favourite", headers=users["bob"]["headers"]
+  )
+  assert response.status_code == 404
 
 
 def test_requires_login(client, publisher):

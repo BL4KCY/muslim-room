@@ -43,6 +43,7 @@
     <section id="current" class="hidden">
       <h2 id="title"></h2>
       <p id="info"></p>
+      <button id="fav" type="button"></button>
 
       <div id="owner">
         <form id="settings">
@@ -160,7 +161,8 @@
       $("playlists").replaceChildren(...items.map((item) => {
         const row = document.createElement("li");
         row.append(button(item.name, () => open(item.id)),
-                   " (" + item.visibility + ", " + item.edit_license + ")");
+                   (item.is_favourite ? " ★" : "") + " (" + item.visibility + ", " + item.edit_license + ", " +
+                   item.member_count + (item.member_count === 1 ? " user" : " users") + ")");
         return row;
       }));
     }
@@ -209,7 +211,9 @@
       $("current").classList.remove("hidden");
       $("title").textContent = data.name;
       $("info").textContent = data.visibility + ", " + data.edit_license +
+        ", " + data.member_count + (data.member_count === 1 ? " user" : " users") +
         ", version " + data.version + (data.can_edit ? ", you can edit" : ", listen only");
+      $("fav").textContent = data.is_favourite ? "★ Remove from favourites" : "☆ Add to favourites";
       $("owner").classList.toggle("hidden", !data.is_owner);
       $("add").classList.toggle("hidden", !data.can_edit);
       $("visibility").value = data.visibility;
@@ -220,7 +224,8 @@
 
     function trackRow(track, index) {
       const row = document.createElement("li");
-      row.append(track.title + " — " + track.reciter_name + " ", button("Play", () => play(track.id)));
+      row.append(track.title + " — " + track.reciter_name +
+        (track.added_by_username ? " (added by " + track.added_by_username + ")" : "") + " ", button("Play", () => play(track.id)));
       if (!playlist.can_edit) return row;
       const base = "/playlists/" + playlist.id + "/tracks/" + track.id;
       const tracks = playlist.tracks;
@@ -250,6 +255,12 @@
       render(await api("PATCH", "/playlists/" + playlist.id, {
         visibility: $("visibility").value, edit_license: $("license").value,
       }));
+      await loadList();
+    });
+
+    $("fav").onclick = guard(async () => {
+      render(await api(playlist.is_favourite ? "DELETE" : "PUT",
+                       "/playlists/" + playlist.id + "/favourite"));
       await loadList();
     });
 
@@ -283,14 +294,14 @@
     });
 
     async function searchReciters() {
-      const reciters = await api("GET", "/music/reciters?search=" + encodeURIComponent($("search").value));
+      const reciters = await api("GET", "/quran/reciters?search=" + encodeURIComponent($("search").value));
       $("reciter").replaceChildren(...reciters.map((item) => option(item.id, item.name)));
       await loadReciter();
     }
 
     async function loadReciter() {
       const id = $("reciter").value;
-      moshafs = id ? (await api("GET", "/music/reciters/" + id)).moshafs : [];
+      moshafs = id ? (await api("GET", "/quran/reciters/" + id)).moshafs : [];
       $("moshaf").replaceChildren(...moshafs.map((item) => option(item.id, item.name)));
       loadSurahs();
     }

@@ -54,3 +54,16 @@ class PlaylistInvite(SQLModel, table=True):
     foreign_key="user.id", primary_key=True, index=True, ondelete="CASCADE"
   )
   can_edit: bool = False
+
+
+class PlaylistFavourite(SQLModel, table=True):
+  """One row = this user marked this playlist as a favourite."""
+
+  __tablename__ = "playlist_favourites"
+
+  playlist_id: int = Field(
+    foreign_key="playlists.id", primary_key=True, ondelete="CASCADE"
+  )
+  user_id: int = Field(
+    foreign_key="user.id", primary_key=True, index=True, ondelete="CASCADE"
+  )

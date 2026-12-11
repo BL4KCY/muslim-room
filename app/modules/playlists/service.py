@@ -12,11 +12,12 @@ from app.modules.playlists import permissions, repository
 from app.modules.playlists.events import AccessChanged, AccessRevoked, Event, Updated
 from app.modules.playlists.model import (
   Playlist,
+  PlaylistFavourite,
   PlaylistInvite,
   PlaylistTrack,
   Visibility,
 )
-from app.modules.playlists.music import TrackSource
+from app.modules.playlists.quran import TrackSource
 from app.modules.playlists.schema import (
   InviteIn,
   InviteOut,
@@ -73,11 +74,25 @@ def _load_as_owner(
 def _detail(session: Session, playlist: Playlist, user_id: int) -> PlaylistDetail:
   invite = repository.get_invite(session, playlist.id, user_id)
   tracks = repository.list_tracks(session, playlist.id)
+  summary = PlaylistSummary.model_validate(playlist).model_dump()
+  summary["is_favourite"] = (
+    repository.get_favourite(session, playlist.id, user_id) is not None
+  )
+  names = repository.usernames(
+    session, {track.added_by for track in tracks if track.added_by is not None}
+  )
+  counts = repository.invite_counts(session, [playlist.id])
+  summary["member_count"] = 1 + counts.get(playlist.id, 0)
   return PlaylistDetail(
-    **PlaylistSummary.model_validate(playlist).model_dump(),
+    **summary,
     is_owner=playlist.owner_id == user_id,
     can_edit=permissions.can_edit(playlist, invite, user_id),
-    tracks=[TrackOut.model_validate(track) for track in tracks],
+    tracks=[
+      TrackOut.model_validate(track).model_copy(
+        update={"added_by_username": names.get(track.added_by)}
+      )
+      for track in tracks
+    ],
   )
 
 
@@ -108,9 +123,17 @@ def create_playlist(
 
 
 def list_playlists(session: Session, user_id: int) -> list[PlaylistSummary]:
+  favourites = repository.favourite_ids(session, user_id)
+  playlists = repository.list_visible(session, user_id)
+  counts = repository.invite_counts(session, [playlist.id for playlist in playlists])
   return [
-    PlaylistSummary.model_validate(playlist)
-    for playlist in repository.list_visible(session, user_id)
+    PlaylistSummary.model_validate(playlist).model_copy(
+      update={
+        "is_favourite": playlist.id in favourites,
+        "member_count": 1 + counts.get(playlist.id, 0),
+      }
+    )
+    for playlist in playlists
   ]
 
 
@@ -130,6 +153,20 @@ def update_playlist(
   if became_private:
     events.append(AccessChanged(playlist_id))
   return detail, events
+
+
+def set_favourite(
+  session: Session, user_id: int, playlist_id: int, favourite: bool
+) -> PlaylistDetail:
+  """Idempotent. Personal, so no lock, no version bump and no realtime event."""
+  playlist, _ = _load(session, playlist_id, user_id)
+  row = repository.get_favourite(session, playlist_id, user_id)
+  if favourite and row is None:
+    session.add(PlaylistFavourite(playlist_id=playlist_id, user_id=user_id))
+  elif not favourite and row is not None:
+    session.delete(row)
+  session.commit()
+  return _detail(session, playlist, user_id)
 
 
 def delete_playlist(session: Session, user_id: int, playlist_id: int) -> list[Event]:
