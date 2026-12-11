@@ -16,7 +16,7 @@ from app.modules.playlists.model import (
   PlaylistTrack,
   Visibility,
 )
-from app.modules.playlists.music import TrackSource
+from app.modules.playlists.quran import TrackSource
 from app.modules.playlists.schema import (
   InviteIn,
   InviteOut,
@@ -73,11 +73,23 @@ def _load_as_owner(
 def _detail(session: Session, playlist: Playlist, user_id: int) -> PlaylistDetail:
   invite = repository.get_invite(session, playlist.id, user_id)
   tracks = repository.list_tracks(session, playlist.id)
+  summary = PlaylistSummary.model_validate(playlist).model_dump()
+  summary["is_member"] = playlist.owner_id == user_id or invite is not None
+  names = repository.usernames(
+    session, {track.added_by for track in tracks if track.added_by is not None}
+  )
+  counts = repository.invite_counts(session, [playlist.id])
+  summary["member_count"] = 1 + counts.get(playlist.id, 0)
   return PlaylistDetail(
-    **PlaylistSummary.model_validate(playlist).model_dump(),
+    **summary,
     is_owner=playlist.owner_id == user_id,
     can_edit=permissions.can_edit(playlist, invite, user_id),
-    tracks=[TrackOut.model_validate(track) for track in tracks],
+    tracks=[
+      TrackOut.model_validate(track).model_copy(
+        update={"added_by_username": names.get(track.added_by)}
+      )
+      for track in tracks
+    ],
   )
 
 
@@ -108,9 +120,17 @@ def create_playlist(
 
 
 def list_playlists(session: Session, user_id: int) -> list[PlaylistSummary]:
+  members = repository.member_ids(session, user_id)
+  playlists = repository.list_visible(session, user_id)
+  counts = repository.invite_counts(session, [playlist.id for playlist in playlists])
   return [
-    PlaylistSummary.model_validate(playlist)
-    for playlist in repository.list_visible(session, user_id)
+    PlaylistSummary.model_validate(playlist).model_copy(
+      update={
+        "is_member": playlist.owner_id == user_id or playlist.id in members,
+        "member_count": 1 + counts.get(playlist.id, 0),
+      }
+    )
+    for playlist in playlists
   ]
 
 
@@ -130,6 +150,32 @@ def update_playlist(
   if became_private:
     events.append(AccessChanged(playlist_id))
   return detail, events
+
+
+def join_playlist(
+  session: Session, user_id: int, playlist_id: int
+) -> tuple[PlaylistDetail, list[Event]]:
+  """Become a member of a playlist you can see. Stored as a plain invite."""
+  playlist, invite = _load(session, playlist_id, user_id, lock=True)
+  if playlist.owner_id == user_id:
+    raise HTTPException(status.HTTP_400_BAD_REQUEST, detail="you are the owner")
+  if invite is None:
+    session.add(PlaylistInvite(playlist_id=playlist_id, user_id=user_id))
+  return _commit_change(session, playlist, user_id, "member_joined")
+
+
+def leave_playlist(session: Session, user_id: int, playlist_id: int) -> list[Event]:
+  playlist, invite = _load(session, playlist_id, user_id, lock=True)
+  if playlist.owner_id == user_id:
+    raise HTTPException(status.HTTP_400_BAD_REQUEST, detail="the owner cannot leave")
+  if invite is None:
+    raise HTTPException(status.HTTP_404_NOT_FOUND, detail="you are not a member")
+  loses_access = playlist.visibility == Visibility.PRIVATE
+  session.delete(invite)
+  _, events = _commit_change(session, playlist, user_id, "member_left")
+  if loses_access:
+    events.insert(0, AccessRevoked(playlist_id, user_id))
+  return events
 
 
 def delete_playlist(session: Session, user_id: int, playlist_id: int) -> list[Event]:

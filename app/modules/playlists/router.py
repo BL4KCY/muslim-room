@@ -12,7 +12,7 @@ from app.core.config import get_settings
 from app.dependences import SessionDep
 from app.modules.playlists import service
 from app.modules.playlists.events import announce, get_publisher
-from app.modules.playlists.music import MusicDep, Reciter, ReciterDetail
+from app.modules.playlists.quran import QuranDep, Reciter, ReciterDetail
 from app.modules.playlists.schema import (
   InviteIn,
   InviteOut,
@@ -85,6 +85,23 @@ async def update_playlist(
   return detail
 
 
+@router.put("/{playlist_id}/join", response_model=PlaylistDetail)
+async def join_playlist(
+  playlist_id: int, user_id: UserId, session: SessionDep, publisher: Publisher
+):
+  detail, events = await run_db(session, service.join_playlist, user_id, playlist_id)
+  await announce(publisher, events)
+  return detail
+
+
+@router.delete("/{playlist_id}/join", status_code=status.HTTP_204_NO_CONTENT)
+async def leave_playlist(
+  playlist_id: int, user_id: UserId, session: SessionDep, publisher: Publisher
+):
+  events = await run_db(session, service.leave_playlist, user_id, playlist_id)
+  await announce(publisher, events)
+
+
 @router.delete("/{playlist_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_playlist(
   playlist_id: int, user_id: UserId, session: SessionDep, publisher: Publisher
@@ -132,7 +149,7 @@ async def add_track(
   user_id: UserId,
   session: SessionDep,
   publisher: Publisher,
-  catalog: MusicDep,
+  catalog: QuranDep,
 ):
   # Ask the external service before locking: never hold a lock during network calls.
   source = await catalog.resolve(body.reciter_id, body.moshaf_id, body.surah_number)
@@ -179,16 +196,16 @@ async def move_track(
   return detail
 
 
-music_router = APIRouter(prefix="/music", tags=["music"])
+quran_router = APIRouter(prefix="/quran", tags=["quran"])
 
 
-@music_router.get("/reciters", response_model=list[Reciter])
-async def search_reciters(_user: UserId, catalog: MusicDep, search: str = ""):
+@quran_router.get("/reciters", response_model=list[Reciter])
+async def search_reciters(_user: UserId, catalog: QuranDep, search: str = ""):
   return await catalog.search_reciters(search)
 
 
-@music_router.get("/reciters/{reciter_id}", response_model=ReciterDetail)
-async def get_reciter(reciter_id: int, _user: UserId, catalog: MusicDep):
+@quran_router.get("/reciters/{reciter_id}", response_model=ReciterDetail)
+async def get_reciter(reciter_id: int, _user: UserId, catalog: QuranDep):
   return await catalog.get_reciter(reciter_id)
 
 
