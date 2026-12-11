@@ -85,14 +85,21 @@ async def update_playlist(
   return detail
 
 
-@router.put("/{playlist_id}/favourite", response_model=PlaylistDetail)
-async def add_favourite(playlist_id: int, user_id: UserId, session: SessionDep):
-  return await run_db(session, service.set_favourite, user_id, playlist_id, True)
+@router.put("/{playlist_id}/join", response_model=PlaylistDetail)
+async def join_playlist(
+  playlist_id: int, user_id: UserId, session: SessionDep, publisher: Publisher
+):
+  detail, events = await run_db(session, service.join_playlist, user_id, playlist_id)
+  await announce(publisher, events)
+  return detail
 
 
-@router.delete("/{playlist_id}/favourite", response_model=PlaylistDetail)
-async def remove_favourite(playlist_id: int, user_id: UserId, session: SessionDep):
-  return await run_db(session, service.set_favourite, user_id, playlist_id, False)
+@router.delete("/{playlist_id}/join", status_code=status.HTTP_204_NO_CONTENT)
+async def leave_playlist(
+  playlist_id: int, user_id: UserId, session: SessionDep, publisher: Publisher
+):
+  events = await run_db(session, service.leave_playlist, user_id, playlist_id)
+  await announce(publisher, events)
 
 
 @router.delete("/{playlist_id}", status_code=status.HTTP_204_NO_CONTENT)

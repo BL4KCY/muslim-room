@@ -2,7 +2,6 @@ from sqlmodel import Session, case, col, delete, func, or_, select
 
 from app.modules.playlists.model import (
   Playlist,
-  PlaylistFavourite,
   PlaylistInvite,
   PlaylistTrack,
   Visibility,
@@ -24,13 +23,10 @@ def get_invite(session: Session, playlist_id: int, user_id: int):
   return session.get(PlaylistInvite, (playlist_id, user_id))
 
 
-def get_favourite(session: Session, playlist_id: int, user_id: int):
-  return session.get(PlaylistFavourite, (playlist_id, user_id))
-
-
-def favourite_ids(session: Session, user_id: int) -> set[int]:
-  statement = select(PlaylistFavourite.playlist_id).where(
-    PlaylistFavourite.user_id == user_id
+def member_ids(session: Session, user_id: int) -> set[int]:
+  """Playlists this user was invited to or joined (not the ones they own)."""
+  statement = select(PlaylistInvite.playlist_id).where(
+    PlaylistInvite.user_id == user_id
   )
   return set(session.exec(statement).all())
 
@@ -49,14 +45,11 @@ def invite_counts(session: Session, playlist_ids: list[int]) -> dict[int, int]:
 
 def list_visible(session: Session, user_id: int) -> list[Playlist]:
   invited = select(PlaylistInvite.playlist_id).where(PlaylistInvite.user_id == user_id)
-  favourites = select(PlaylistFavourite.playlist_id).where(
-    PlaylistFavourite.user_id == user_id
-  )
-  # Your favourites first, then private playlists, then public; newest first.
+  # Playlists you own or belong to first, then the others; newest first.
   tier = case(
-    (col(Playlist.id).in_(favourites), 0),
-    (Playlist.visibility == Visibility.PRIVATE, 1),
-    else_=2,
+    (Playlist.owner_id == user_id, 0),
+    (col(Playlist.id).in_(invited), 0),
+    else_=1,
   )
   statement = (
     select(Playlist)
@@ -100,6 +93,6 @@ def list_invites(session: Session, playlist_id: int):
 
 
 def delete_playlist(session: Session, playlist: Playlist) -> None:
-  for model in (PlaylistTrack, PlaylistInvite, PlaylistFavourite):
+  for model in (PlaylistTrack, PlaylistInvite):
     session.exec(delete(model).where(col(model.playlist_id) == playlist.id))
   session.delete(playlist)

@@ -31,7 +31,8 @@ class PlaylistSummary(BaseModel):
   edit_license: EditLicense
   version: int
   # Per user: filled in by the service, not stored on the playlist.
-  is_favourite: bool = False
+  # True for the owner and for anyone with an invite row. Filled in by the service.
+  is_member: bool = False
   # Owner plus invited users. Filled in by the service.
   member_count: int = 1
 

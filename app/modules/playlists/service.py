@@ -12,7 +12,6 @@ from app.modules.playlists import permissions, repository
 from app.modules.playlists.events import AccessChanged, AccessRevoked, Event, Updated
 from app.modules.playlists.model import (
   Playlist,
-  PlaylistFavourite,
   PlaylistInvite,
   PlaylistTrack,
   Visibility,
@@ -75,9 +74,7 @@ def _detail(session: Session, playlist: Playlist, user_id: int) -> PlaylistDetai
   invite = repository.get_invite(session, playlist.id, user_id)
   tracks = repository.list_tracks(session, playlist.id)
   summary = PlaylistSummary.model_validate(playlist).model_dump()
-  summary["is_favourite"] = (
-    repository.get_favourite(session, playlist.id, user_id) is not None
-  )
+  summary["is_member"] = playlist.owner_id == user_id or invite is not None
   names = repository.usernames(
     session, {track.added_by for track in tracks if track.added_by is not None}
   )
@@ -123,13 +120,13 @@ def create_playlist(
 
 
 def list_playlists(session: Session, user_id: int) -> list[PlaylistSummary]:
-  favourites = repository.favourite_ids(session, user_id)
+  members = repository.member_ids(session, user_id)
   playlists = repository.list_visible(session, user_id)
   counts = repository.invite_counts(session, [playlist.id for playlist in playlists])
   return [
     PlaylistSummary.model_validate(playlist).model_copy(
       update={
-        "is_favourite": playlist.id in favourites,
+        "is_member": playlist.owner_id == user_id or playlist.id in members,
         "member_count": 1 + counts.get(playlist.id, 0),
       }
     )
@@ -155,18 +152,30 @@ def update_playlist(
   return detail, events
 
 
-def set_favourite(
-  session: Session, user_id: int, playlist_id: int, favourite: bool
-) -> PlaylistDetail:
-  """Idempotent. Personal, so no lock, no version bump and no realtime event."""
-  playlist, _ = _load(session, playlist_id, user_id)
-  row = repository.get_favourite(session, playlist_id, user_id)
-  if favourite and row is None:
-    session.add(PlaylistFavourite(playlist_id=playlist_id, user_id=user_id))
-  elif not favourite and row is not None:
-    session.delete(row)
-  session.commit()
-  return _detail(session, playlist, user_id)
+def join_playlist(
+  session: Session, user_id: int, playlist_id: int
+) -> tuple[PlaylistDetail, list[Event]]:
+  """Become a member of a playlist you can see. Stored as a plain invite."""
+  playlist, invite = _load(session, playlist_id, user_id, lock=True)
+  if playlist.owner_id == user_id:
+    raise HTTPException(status.HTTP_400_BAD_REQUEST, detail="you are the owner")
+  if invite is None:
+    session.add(PlaylistInvite(playlist_id=playlist_id, user_id=user_id))
+  return _commit_change(session, playlist, user_id, "member_joined")
+
+
+def leave_playlist(session: Session, user_id: int, playlist_id: int) -> list[Event]:
+  playlist, invite = _load(session, playlist_id, user_id, lock=True)
+  if playlist.owner_id == user_id:
+    raise HTTPException(status.HTTP_400_BAD_REQUEST, detail="the owner cannot leave")
+  if invite is None:
+    raise HTTPException(status.HTTP_404_NOT_FOUND, detail="you are not a member")
+  loses_access = playlist.visibility == Visibility.PRIVATE
+  session.delete(invite)
+  _, events = _commit_change(session, playlist, user_id, "member_left")
+  if loses_access:
+    events.insert(0, AccessRevoked(playlist_id, user_id))
+  return events
 
 
 def delete_playlist(session: Session, user_id: int, playlist_id: int) -> list[Event]:

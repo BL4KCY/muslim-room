@@ -43,7 +43,7 @@
     <section id="current" class="hidden">
       <h2 id="title"></h2>
       <p id="info"></p>
-      <button id="fav" type="button"></button>
+      <button id="membership" type="button"></button>
 
       <div id="owner">
         <form id="settings">
@@ -161,7 +161,7 @@
       $("playlists").replaceChildren(...items.map((item) => {
         const row = document.createElement("li");
         row.append(button(item.name, () => open(item.id)),
-                   (item.is_favourite ? " ★" : "") + " (" + item.visibility + ", " + item.edit_license + ", " +
+                   (item.is_member ? " ✓ member" : "") + " (" + item.visibility + ", " + item.edit_license + ", " +
                    item.member_count + (item.member_count === 1 ? " user" : " users") + ")");
         return row;
       }));
@@ -213,7 +213,8 @@
       $("info").textContent = data.visibility + ", " + data.edit_license +
         ", " + data.member_count + (data.member_count === 1 ? " user" : " users") +
         ", version " + data.version + (data.can_edit ? ", you can edit" : ", listen only");
-      $("fav").textContent = data.is_favourite ? "★ Remove from favourites" : "☆ Add to favourites";
+      $("membership").classList.toggle("hidden", data.is_owner);
+      $("membership").textContent = data.is_member ? "Leave playlist" : "Join playlist";
       $("owner").classList.toggle("hidden", !data.is_owner);
       $("add").classList.toggle("hidden", !data.can_edit);
       $("visibility").value = data.visibility;
@@ -258,9 +259,13 @@
       await loadList();
     });
 
-    $("fav").onclick = guard(async () => {
-      render(await api(playlist.is_favourite ? "DELETE" : "PUT",
-                       "/playlists/" + playlist.id + "/favourite"));
+    $("membership").onclick = guard(async () => {
+      if (playlist.is_member) {
+        await api("DELETE", "/playlists/" + playlist.id + "/join");
+        close();  // a private playlist is no longer visible after leaving
+      } else {
+        render(await api("PUT", "/playlists/" + playlist.id + "/join"));
+      }
       await loadList();
     });
 

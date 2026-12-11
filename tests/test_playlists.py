@@ -89,49 +89,6 @@ def surahs(response) -> list[int]:
   return [track["surah_number"] for track in response.json()["tracks"]]
 
 
-def test_favourites_are_per_user(client, users, publisher):
-  playlist_id = make(client, users)
-  alice, bob = users["alice"]["headers"], users["bob"]["headers"]
-
-  assert client.put(f"{URL}/{playlist_id}/favourite", headers=bob).json()[
-    "is_favourite"
-  ]
-  # Idempotent.
-  assert client.put(f"{URL}/{playlist_id}/favourite", headers=bob).status_code == 200
-
-  def flag(headers):
-    return client.get(URL, headers=headers).json()[0]["is_favourite"]
-
-  assert flag(bob) is True
-  assert flag(alice) is False
-  # No version bump and no realtime event.
-  assert client.get(f"{URL}/{playlist_id}", headers=bob).json()["version"] == 0
-  assert publisher.sent == []
-
-  assert not client.delete(f"{URL}/{playlist_id}/favourite", headers=bob).json()[
-    "is_favourite"
-  ]
-  assert flag(bob) is False
-
-
-def test_list_is_ordered_favourites_private_public(client, users, publisher):
-  alice, bob = users["alice"]["headers"], users["bob"]["headers"]
-  pub_a = make(client, users, name="A")
-  priv_b = make(client, users, name="B", visibility="private")
-  pub_c = make(client, users, name="C")
-  pub_d = make(client, users, name="D")
-  assert invite(client, users, priv_b, "bob", False).status_code == 200
-  client.put(f"{URL}/{pub_a}/favourite", headers=bob)
-
-  def order(headers):
-    return [item["id"] for item in client.get(URL, headers=headers).json()]
-
-  # bob: favourite, then the private one he is invited to, then public newest first
-  assert order(bob) == [pub_a, priv_b, pub_d, pub_c]
-  # alice has no favourites: private first, then public newest first
-  assert order(alice) == [priv_b, pub_d, pub_c, pub_a]
-
-
 def test_member_count_is_owner_plus_invites(client, users, publisher):
   playlist_id = make(client, users)
   alice, bob = users["alice"]["headers"], users["bob"]["headers"]
@@ -159,12 +116,81 @@ def test_tracks_show_who_added_them(client, users, publisher):
   assert tracks[1]["added_by"] == users["bob"]["id"]
 
 
-def test_cannot_favourite_a_hidden_playlist(client, users, publisher):
+def test_join_and_leave_public_playlist(client, users, publisher):
+  playlist_id = make(client, users)
+  alice, bob = users["alice"]["headers"], users["bob"]["headers"]
+  url = f"{URL}/{playlist_id}"
+
+  before = client.get(url, headers=bob).json()
+  assert before["is_member"] is False
+
+  joined = client.put(f"{url}/join", headers=bob).json()
+  assert joined["is_member"] is True
+  assert joined["member_count"] == 2
+  assert joined["version"] == before["version"] + 1
+  assert [e["type"] for e in publisher.sent] == ["playlist.updated"]
+  assert client.get(URL, headers=bob).json()[0]["is_member"] is True
+  assert client.get(URL, headers=alice).json()[0]["is_member"] is True  # owner
+
+  # Joining twice changes nothing more.
+  again = client.put(f"{url}/join", headers=bob).json()
+  assert again["member_count"] == 2
+
+  publisher.sent.clear()
+  assert client.delete(f"{url}/join", headers=bob).status_code == 204
+  assert [e["type"] for e in publisher.sent] == ["playlist.updated"]
+  after = client.get(url, headers=bob).json()
+  assert after["is_member"] is False
+  assert after["member_count"] == 1
+
+
+def test_invite_makes_member_and_leaving_private_removes_invite(
+  client, users, publisher
+):
   playlist_id = make(client, users, visibility="private")
-  response = client.put(
-    f"{URL}/{playlist_id}/favourite", headers=users["bob"]["headers"]
-  )
-  assert response.status_code == 404
+  alice, bob = users["alice"]["headers"], users["bob"]["headers"]
+  url = f"{URL}/{playlist_id}"
+
+  invite(client, users, playlist_id, "bob", False)
+  assert client.get(url, headers=bob).json()["is_member"] is True
+
+  publisher.sent.clear()
+  assert client.delete(f"{url}/join", headers=bob).status_code == 204
+  assert [e["type"] for e in publisher.sent] == ["access.revoked", "playlist.updated"]
+  assert client.get(url, headers=bob).status_code == 404
+  assert client.get(f"{url}/invites", headers=alice).json() == []
+  assert client.get(url, headers=alice).json()["member_count"] == 1
+
+
+def test_join_and_leave_errors(client, users, publisher):
+  public = make(client, users)
+  private = make(client, users, visibility="private")
+  alice, bob = users["alice"]["headers"], users["bob"]["headers"]
+
+  assert client.put(f"{URL}/{public}/join", headers=alice).status_code == 400
+  assert client.delete(f"{URL}/{public}/join", headers=alice).status_code == 400
+  assert client.delete(f"{URL}/{public}/join", headers=bob).status_code == 404
+  # A private playlist you were not invited to stays invisible.
+  assert client.put(f"{URL}/{private}/join", headers=bob).status_code == 404
+  assert client.delete(f"{URL}/{private}/join", headers=bob).status_code == 404
+
+
+def test_list_puts_your_playlists_first(client, users, publisher):
+  alice, bob = users["alice"]["headers"], users["bob"]["headers"]
+  pub_a = make(client, users, name="A")
+  priv_b = make(client, users, name="B", visibility="private")
+  pub_c = make(client, users, name="C")
+  pub_d = make(client, users, name="D")
+  invite(client, users, priv_b, "bob", False)
+  client.put(f"{URL}/{pub_a}/join", headers=bob)
+
+  def order(headers):
+    return [item["id"] for item in client.get(URL, headers=headers).json()]
+
+  # bob belongs to B and A (newest first), then the rest newest first
+  assert order(bob) == [priv_b, pub_a, pub_d, pub_c]
+  # alice owns all of them: plain newest first
+  assert order(alice) == [pub_d, pub_c, priv_b, pub_a]
 
 
 def test_requires_login(client, publisher):
