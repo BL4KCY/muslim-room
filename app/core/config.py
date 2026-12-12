@@ -23,6 +23,7 @@ class Settings(BaseSettings):
   host: str = "localhost"
   port: int = 8000
   app_public_url: str = "http://localhost:8000"
+  google_post_login_redirect: str = "/api/v1/auth/google/success"
 
   # Database
   database_url: str

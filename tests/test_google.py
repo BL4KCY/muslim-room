@@ -43,10 +43,17 @@ def add_password_user(session: Session) -> None:
   session.commit()
 
 
+def test_google_success_page(client):
+  response = client.get("/api/v1/auth/google/success")
+  assert response.status_code == 200
+  assert "Signed in" in response.text
+
+
 def test_new_google_user_gets_usable_token(client, session, monkeypatch):
   stub_google(monkeypatch)
   response = client.get("/api/v1/auth/google/callback", follow_redirects=False)
   assert response.status_code == 307
+  assert response.headers["location"] == get_settings().google_post_login_redirect
   token = client.cookies.get(get_settings().auth_cookie_name)
   assert token
   user = session.exec(select(User)).one()
