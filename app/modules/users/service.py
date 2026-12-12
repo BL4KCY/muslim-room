@@ -10,7 +10,7 @@ from redis_fastapi import AsyncRedisDep
 from sqlmodel import select
 
 from app.core.config import get_settings
-from app.core.security import decode_access_token, hash_password
+from app.core.security import decode_access_token, hash_password, verify_password
 from app.dependences import SessionDep
 from app.exceptions.credentials import (
   CredentialsException,
@@ -145,6 +145,43 @@ async def verify_email_code(
   session.add(userdb)
   session.commit()
   await redis.delete(redis_key)
+
+
+async def resend_verification_email(
+  email: EmailStr, session: SessionDep, redis: AsyncRedisDep
+) -> None:
+  userdb = get_user_by_email(email, session)
+  if userdb is None or userdb.is_verified or not userdb.hashed_password:
+    return
+
+  redis_key = verification_code_key(userdb.id)
+  if await redis.get(redis_key) is not None:
+    return
+
+  verification_code = generate_verification_code()
+  ttl_seconds = int(app_settings.verification_code_expiration_time.total_seconds())
+  await redis.set(
+    redis_key, verification_code_digest(verification_code), ex=ttl_seconds
+  )
+  try:
+    await send_verification_email(
+      userdb.id, userdb.username, userdb.email, verification_code
+    )
+  except Exception:
+    await redis.delete(redis_key)
+    raise
+
+
+def change_password(
+  user: User, old_password: str, new_password: str, session: SessionDep
+) -> None:
+  if not user.hashed_password or not verify_password(
+    old_password, user.hashed_password
+  ):
+    raise HTTPException(status.HTTP_401_UNAUTHORIZED, detail="invalid credentials")
+  user.hashed_password = hash_password(new_password)
+  session.add(user)
+  session.commit()
 
 
 # ****************************| token |****************************#
