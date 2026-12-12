@@ -1,9 +1,11 @@
+import asyncio
 from datetime import UTC, datetime
 
 import pytest
 from sqlmodel import Session
 
 from app.core.security import create_access_token, decode_access_token, hash_password
+from app.core.session_store import create_session
 from app.modules.users.model import User
 from app.modules.users.types import JoinMethod
 
@@ -107,9 +109,10 @@ def test_passwordless_account_login_is_denied(client, session):
   assert response.status_code == 401
 
 
-def test_me_accepts_token_with_me_scope(client, session):
-  add_user(session, username="alice")
-  token = create_access_token({"sub": "alice", "uid": 1, "scopes": ["me"]})
+def test_me_accepts_token_with_me_scope(client, session, redis):
+  user = add_user(session, username="alice")
+  sid, _ = asyncio.run(create_session(redis, user.id))
+  token = create_access_token({"sub": "alice", "uid": 1, "scopes": ["me"], "sid": sid})
   response = client.get(
     "/api/v1/users/me", headers={"Authorization": f"Bearer {token}"}
   )
@@ -117,9 +120,12 @@ def test_me_accepts_token_with_me_scope(client, session):
   assert response.json()["username"] == "alice"
 
 
-def test_me_rejects_token_without_required_scope(client, session):
-  add_user(session, username="alice")
-  token = create_access_token({"sub": "alice", "uid": 1, "scopes": ["items"]})
+def test_me_rejects_token_without_required_scope(client, session, redis):
+  user = add_user(session, username="alice")
+  sid, _ = asyncio.run(create_session(redis, user.id))
+  token = create_access_token(
+    {"sub": "alice", "uid": 1, "scopes": ["items"], "sid": sid}
+  )
   response = client.get(
     "/api/v1/users/me", headers={"Authorization": f"Bearer {token}"}
   )
