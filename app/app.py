@@ -3,6 +3,7 @@ from urllib.parse import urlparse
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from pydantic import SecretStr
 from redis_fastapi import FastAPIRedis, get_settings
 from starlette.middleware.sessions import SessionMiddleware
@@ -61,6 +62,22 @@ def create_app():
   )
 
   app.include_router(api_router)
+
+  @app.middleware("http")
+  async def cookie_csrf_guard(request, call_next):
+    if request.method in {"GET", "HEAD", "OPTIONS"}:
+      return await call_next(request)
+    if request.headers.get("authorization"):
+      return await call_next(request)
+    if app_settings.auth_cookie_name not in request.cookies:
+      return await call_next(request)
+    origin = request.headers.get("origin")
+    expected_host = urlparse(app_settings.app_public_url).netloc
+    if origin and urlparse(origin).netloc != expected_host:
+      return JSONResponse(
+        status_code=403, content={"detail": "cross-origin request rejected"}
+      )
+    return await call_next(request)
 
   return app
 

@@ -92,6 +92,9 @@ async def change_my_password(
   body: PasswordChangeRequest,
   current_user: Annotated[User, Depends(get_current_active_user)],
   session: SessionDep,
+  redis: AsyncRedisDep,
 ):
-  change_password(current_user, body.old_password, body.new_password, session)
+  await change_password(
+    current_user, body.old_password, body.new_password, session, redis
+  )
   return {"message": "Password changed successfully"}

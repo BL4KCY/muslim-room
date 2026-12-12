@@ -2,7 +2,7 @@ from hashlib import sha256
 from secrets import compare_digest
 from typing import Annotated
 
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordBearer, SecurityScopes
 from jwt.exceptions import InvalidTokenError
 from pydantic import EmailStr, ValidationError
@@ -11,6 +11,7 @@ from sqlmodel import select
 
 from app.core.config import get_settings
 from app.core.security import decode_access_token, hash_password, verify_password
+from app.core.session_store import get_session, revoke_user_sessions
 from app.dependences import SessionDep
 from app.exceptions.credentials import (
   CredentialsException,
@@ -172,8 +173,12 @@ async def resend_verification_email(
     raise
 
 
-def change_password(
-  user: User, old_password: str, new_password: str, session: SessionDep
+async def change_password(
+  user: User,
+  old_password: str,
+  new_password: str,
+  session: SessionDep,
+  redis: AsyncRedisDep,
 ) -> None:
   if not user.hashed_password or not verify_password(
     old_password, user.hashed_password
@@ -182,6 +187,7 @@ def change_password(
   user.hashed_password = hash_password(new_password)
   session.add(user)
   session.commit()
+  await revoke_user_sessions(redis, user.id)
 
 
 # ****************************| token |****************************#
@@ -193,25 +199,35 @@ oauth2_scheme = OAuth2PasswordBearer(
 
 
 # ****************************| get current user |****************************#
-def get_current_user(
+async def get_current_user(
+  request: Request,
   token: Annotated[str, Depends(oauth2_scheme)],
   security_scopes: SecurityScopes,
   session: SessionDep,
+  redis: AsyncRedisDep,
 ) -> User:
+  token = token or request.cookies.get(app_settings.auth_cookie_name)
+  if not token:
+    raise CredentialsException()
   try:
     payload = decode_access_token(token)
     token_data = TokenData(
       username=payload.get("sub"), scopes=payload.get("scopes", [])
     )
-    if not token_data.username:
+    sid = payload.get("sid")
+    if not token_data.username or not sid:
       raise CredentialsException()
     if not set(security_scopes.scopes).issubset(token_data.scopes):
       raise CredentialsException()
   except (InvalidTokenError, ValidationError):
     raise CredentialsException() from None
+
   userdb = session.exec(
     select(User).where(User.username == token_data.username)
   ).first()
   if not userdb:
+    raise CredentialsException()
+  active = await get_session(redis, sid)
+  if active is None or active[0] != userdb.id:
     raise CredentialsException()
   return userdb

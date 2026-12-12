@@ -38,6 +38,34 @@ class FakeRedis:
     if key in self.data:
       self.expiries[key] = seconds
 
+  async def sadd(self, key: str, *members: str) -> int:
+    current = self.data.get(key)
+    values = set(current.split(",")) if isinstance(current, str) and current else set()
+    values.update(members)
+    self.data[key] = ",".join(sorted(values))
+    return len(values)
+
+  async def srem(self, key: str, *members: str) -> int:
+    current = self.data.get(key)
+    if not isinstance(current, str):
+      return 0
+    values = set(current.split(",")) if current else set()
+    for member in members:
+      values.discard(member)
+    if values:
+      self.data[key] = ",".join(sorted(values))
+    else:
+      self.data.pop(key, None)
+    return len(values)
+
+  async def smembers(self, key: str) -> set[str | bytes]:
+    current = self.data.get(key)
+    if isinstance(current, bytes):
+      current = current.decode()
+    if not isinstance(current, str) or not current:
+      return set()
+    return set(current.split(","))
+
 
 @pytest.fixture
 def engine() -> Iterator:
@@ -56,6 +84,14 @@ def engine() -> Iterator:
 def session(engine) -> Iterator[Session]:
   with Session(engine) as session:
     yield session
+
+
+@pytest.fixture
+def no_email(monkeypatch):
+  async def fake_send(*args, **kwargs):
+    return None
+
+  monkeypatch.setattr("app.modules.users.service.send_verification_email", fake_send)
 
 
 @pytest.fixture
