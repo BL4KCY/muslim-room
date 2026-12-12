@@ -1,4 +1,7 @@
+import os
 from collections.abc import Iterator
+
+os.environ["AUTH_COOKIE_SECURE"] = "false"  # TestClient serves http://testserver.
 
 import pytest
 from fastapi.testclient import TestClient

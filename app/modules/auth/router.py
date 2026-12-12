@@ -143,8 +143,28 @@ async def google_callback(
   token: Annotated[Token, Depends(continue_with_google)], response: Response
 ):
   response.status_code = 307
-  response.headers["Location"] = app_settings.app_public_url
+  response.headers["Location"] = app_settings.google_post_login_redirect
   return response
+
+
+@router.get("/google/success", summary="Google sign-in complete")
+async def google_success():
+  return HTMLResponse(
+    "<!DOCTYPE html><html lang='en'><head><meta charset='UTF-8'>"
+    "<meta name='viewport' content='width=device-width,initial-scale=1'>"
+    "<title>Signed in</title></head>"
+    "<body style='margin:0;padding:40px 16px;background:#f6f3ea;"
+    "font-family:Georgia,serif;'>"
+    "<div style='max-width:520px;margin:0 auto;background:#fffdf8;"
+    "border:1px solid #d8c9a7;border-radius:14px;overflow:hidden;'>"
+    "<div style='background:#163b2f;padding:24px;text-align:center;"
+    "border-bottom:4px solid #c8a45d;color:#f7f2e7;font-size:22px;"
+    "font-weight:bold;'>Muslim Room</div>"
+    "<div style='padding:32px;color:#2f3b35;line-height:1.7;'>"
+    "<h2 style='margin:0 0 12px 0;color:#163b2f;'>Signed in</h2>"
+    "<p style='margin:0;'>Google sign-in complete. You can return to the app.</p>"
+    "</div></div></body></html>"
+  )
 
 
 @router.post(
