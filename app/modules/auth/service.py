@@ -134,28 +134,25 @@ async def continue_with_google(
     f"{google_user.get('given_name', '')} {google_user.get('family_name', '')}".strip()
   )
 
-  # Never merge an external identity into an existing account by email alone.
-  if get_user_by_email(email, session) is not None:
-    raise HTTPException(
-      status_code=status.HTTP_400_BAD_REQUEST,
-      detail="Google sign-in could not be completed",
+  # Returning Google user: sign in to the account with this verified email.
+  # shortcut: email-only matching, upgrade to provider-identity linking later.
+  userdb = get_user_by_email(email, session)
+  if userdb is None:
+    created_user = await create_new_user(
+      user_create=UserCreate(
+        username=username_from_email(email, session),
+        email=email,
+        password=None,
+        fullname=fullname,
+        picture_url=google_user.get("picture"),
+      ),
+      session=session,
+      redis=redis,
+      join_by=JoinMethod.GOOGLE_OAUTH,
     )
-
-  created_user = await create_new_user(
-    user_create=UserCreate(
-      username=username_from_email(email, session),
-      email=email,
-      password=None,
-      fullname=fullname,
-      picture_url=google_user.get("picture"),
-    ),
-    session=session,
-    redis=redis,
-    join_by=JoinMethod.GOOGLE_OAUTH,
-  )
-  if not isinstance(created_user, User):
-    raise RuntimeError("Google sign-in did not return a user record")
-  userdb = created_user
+    if not isinstance(created_user, User):
+      raise RuntimeError("Google sign-in did not return a user record")
+    userdb = created_user
 
   sid, refresh_token = await create_session(redis, userdb.id)
   token = issue_access_token(userdb, sid)

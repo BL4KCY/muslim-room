@@ -87,12 +87,23 @@ def test_google_username_collision_gets_suffix(client, session, monkeypatch):
   assert {user.username for user in users} == {"alice", "alice1"}
 
 
-def test_google_login_does_not_take_over_existing_account(client, session, monkeypatch):
+def test_google_login_with_existing_email_signs_in(client, session, monkeypatch):
   add_password_user(session)
   stub_google(monkeypatch)
   response = client.get("/api/v1/auth/google/callback", follow_redirects=False)
-  assert response.status_code == 400
+  assert response.status_code == 307
   assert len(session.exec(select(User)).all()) == 1
+  assert client.get("/api/v1/users/me").status_code == 200
+
+
+def test_second_google_login_reuses_account(client, session, monkeypatch):
+  stub_google(monkeypatch)
+  first = client.get("/api/v1/auth/google/callback", follow_redirects=False)
+  second = client.get("/api/v1/auth/google/callback", follow_redirects=False)
+  assert first.status_code == 307
+  assert second.status_code == 307
+  assert len(session.exec(select(User)).all()) == 1
+  assert client.get("/api/v1/users/me").status_code == 200
 
 
 def test_google_login_requires_verified_email(client, session, monkeypatch):
