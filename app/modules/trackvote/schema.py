@@ -1,0 +1,80 @@
+from typing import Annotated
+
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+
+from app.modules.trackvote.model import Visibility, VoteLicense
+
+EventName = Annotated[
+  str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)
+]
+
+
+class EventCreate(BaseModel):
+  name: EventName
+  visibility: Visibility = Visibility.PUBLIC
+  vote_license: VoteLicense = VoteLicense.EVERYONE
+
+
+class EventUpdate(BaseModel):
+  name: EventName | None = None
+  visibility: Visibility | None = None
+  vote_license: VoteLicense | None = None
+
+
+class SuggestionCreate(BaseModel):
+  """Only ids: showing names and playing audio is the client's job."""
+
+  reciter_id: Annotated[int, Field(gt=0, le=1_000_000)]
+  moshaf_id: Annotated[int, Field(gt=0, le=1_000_000)]
+  surah_number: Annotated[int, Field(ge=1, le=114)]
+
+
+class TrackRef(BaseModel):
+  model_config = ConfigDict(from_attributes=True)
+
+  reciter_id: int
+  moshaf_id: int
+  surah_number: int
+
+
+class SuggestionOut(TrackRef):
+  id: int
+  suggested_by: int | None
+  # None when the user was deleted. Filled in by the service.
+  suggested_by_username: str | None = None
+  votes: int = 0
+  # True when this is the suggestion the current user voted for.
+  voted: bool = False
+
+
+class EventSummary(BaseModel):
+  model_config = ConfigDict(from_attributes=True)
+
+  id: int
+  owner_id: int
+  name: str
+  visibility: Visibility
+  vote_license: VoteLicense
+  version: int
+  # Filled in by the service, per user.
+  is_member: bool = False
+  member_count: int = 1
+  # The suggestion that would play next (most votes), or None.
+  next_track: SuggestionOut | None = None
+  now_playing: TrackRef | None = None
+
+
+class EventDetail(EventSummary):
+  is_owner: bool
+  can_vote: bool
+  # Best first: most votes, then oldest.
+  suggestions: list[SuggestionOut]
+
+
+class InviteIn(BaseModel):
+  username: Annotated[str, Field(min_length=1, max_length=50)]
+
+
+class InviteOut(BaseModel):
+  user_id: int
+  username: str | None

@@ -2,6 +2,7 @@ from dataclasses import dataclass, field
 
 from app.modules.playlists.access import DbAccessChecker
 from app.modules.realtime.access_protocol import AccessChecker
+from app.modules.trackvote.access import DbAccessChecker as TrackVoteAccessChecker
 
 __all__ = ["AccessChecker", "FakeAccessChecker", "get_access_checker"]
 
@@ -41,7 +42,21 @@ class FakeAccessChecker:
     )
 
 
-_checker = DbAccessChecker()
+class RoutingAccessChecker:
+  """Sends each room to the checker that understands its prefix."""
+
+  def __init__(self, checkers: dict[str, AccessChecker]):
+    self.checkers = checkers
+
+  async def can_view(self, user_id: int, room: str) -> bool:
+    checker = self.checkers.get(room.partition(":")[0])
+    # Deny by default: unknown kinds of room are never allowed.
+    return checker is not None and await checker.can_view(user_id, room)
+
+
+_checker = RoutingAccessChecker(
+  {"playlist": DbAccessChecker(), "trackvote": TrackVoteAccessChecker()}
+)
 
 
 def get_access_checker() -> AccessChecker:
