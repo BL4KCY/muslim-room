@@ -1,14 +1,20 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { SafeAreaView, StatusBar, StyleSheet, View, ActivityIndicator, Platform } from 'react-native';
 import { useFonts } from 'expo-font';
 import { AuthScreen, MobileUser } from './src/screens/AuthScreen';
 import { HomeScreen } from './src/screens/HomeScreen';
 import { COLORS } from './src/theme/colors';
 import { MobileLanguage } from './src/i18n/translations';
+import {
+  clearMobileSession,
+  maskEmailMobile,
+  restoreMobileSession,
+} from './src/services/api';
 
 export default function App() {
   const [lang, setLang] = useState<MobileLanguage>('en');
   const [user, setUser] = useState<MobileUser | null>(null);
+  const [isRestoringSession, setIsRestoringSession] = useState<boolean>(true);
 
   const [fontsLoaded] = useFonts({
     'Tajawal': require('./assets/Tajawal/Tajawal-Regular.ttf'),
@@ -25,11 +31,32 @@ export default function App() {
     'Amiri-BoldItalic': require('./assets/Amiri/Amiri-BoldItalic.ttf'),
   });
 
+  useEffect(() => {
+    let cancelled = false;
+    restoreMobileSession()
+      .then((currentUser) => {
+        if (cancelled || !currentUser) return;
+        setUser({
+          id: String(currentUser.id),
+          displayName: currentUser.username,
+          maskedEmail: maskEmailMobile(currentUser.email),
+        });
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setIsRestoringSession(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   const toggleLanguage = () => {
     setLang((prev) => (prev === 'en' ? 'ar' : 'en'));
   };
 
-  if (!fontsLoaded) {
+  if (!fontsLoaded || isRestoringSession) {
     return (
       <View style={styles.loadingContainer}>
         <StatusBar barStyle="light-content" />
@@ -52,7 +79,10 @@ export default function App() {
           lang={lang}
           onToggleLang={toggleLanguage}
           user={user}
-          onLogout={() => setUser(null)}
+          onLogout={() => {
+            clearMobileSession();
+            setUser(null);
+          }}
         />
       )}
     </SafeAreaView>

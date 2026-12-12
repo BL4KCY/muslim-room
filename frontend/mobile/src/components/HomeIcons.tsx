@@ -540,3 +540,16 @@ export const VoteArrowUpIcon: React.FC<IconProps> = ({ size = 18, color = '#D4AF
   </Svg>
 );
 
+export const ChevronUpIcon: React.FC<IconProps> = ({ size = 16, color = '#D4AF37' }) => (
+  <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+    <Path d="M6 15L12 9L18 15" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+  </Svg>
+);
+
+export const ChevronDownIcon: React.FC<IconProps> = ({ size = 16, color = '#D4AF37' }) => (
+  <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+    <Path d="M6 9L12 15L18 9" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+  </Svg>
+);
+
+

@@ -12,6 +12,8 @@ export interface ReciterItem {
   nameEn: string;
   styleAr: string;
   styleEn: string;
+  mp3ReciterId: number;
+  mp3MoshafId: number;
 }
 
 export const ALL_QURAN_SURAHS: SurahItem[] = [
@@ -136,29 +138,37 @@ export const FAMOUS_RECITERS: ReciterItem[] = [
     id: 'mishary',
     nameAr: 'مشاري راشد العفاسي',
     nameEn: 'Mishary Rashid Alafasy',
-    styleAr: 'مرتل • الكويت',
-    styleEn: 'Murattal • Kuwait',
+    styleAr: 'حفص مرتل • الكويت',
+    styleEn: 'Hafs Murattal • Kuwait',
+    mp3ReciterId: 123,
+    mp3MoshafId: 123,
   },
   {
     id: 'abdulbaset',
     nameAr: 'عبد الباسط عبد الصمد',
     nameEn: 'AbdulBaset AbdulSamad',
-    styleAr: 'مجود ومرتل • مصر',
-    styleEn: 'Mujawwad • Egypt',
+    styleAr: 'حفص مرتل • مصر',
+    styleEn: 'Hafs Murattal • Egypt',
+    mp3ReciterId: 51,
+    mp3MoshafId: 53,
   },
   {
     id: 'husary',
     nameAr: 'محمود خليل الحصري',
     nameEn: 'Mahmoud Khalil Al-Husary',
-    styleAr: 'مرتل (المصحف المعلم) • مصر',
-    styleEn: 'Murattal • Egypt',
+    styleAr: 'حفص مرتل • مصر',
+    styleEn: 'Hafs Murattal • Egypt',
+    mp3ReciterId: 118,
+    mp3MoshafId: 118,
   },
   {
     id: 'minshawi',
     nameAr: 'محمد صديق المنشاوي',
     nameEn: 'Muhammad Siddiq Al-Minshawi',
-    styleAr: 'مرتل ومجود • مصر',
-    styleEn: 'Murattal • Egypt',
+    styleAr: 'حفص مرتل • مصر',
+    styleEn: 'Hafs Murattal • Egypt',
+    mp3ReciterId: 112,
+    mp3MoshafId: 112,
   },
   {
     id: 'maher',
@@ -166,13 +176,17 @@ export const FAMOUS_RECITERS: ReciterItem[] = [
     nameEn: 'Maher Al-Muaiqly',
     styleAr: 'إمام الحرم المكي • السعودية',
     styleEn: 'Imam of Makkah • KSA',
+    mp3ReciterId: 102,
+    mp3MoshafId: 102,
   },
   {
     id: 'ghamdi',
     nameAr: 'سعد الغامدي',
     nameEn: 'Saad Al-Ghamdi',
-    styleAr: 'مرتل • السعودية',
-    styleEn: 'Murattal • KSA',
+    styleAr: 'حفص مرتل • السعودية',
+    styleEn: 'Hafs Murattal • KSA',
+    mp3ReciterId: 30,
+    mp3MoshafId: 30,
   },
   {
     id: 'dosari',
@@ -180,20 +194,26 @@ export const FAMOUS_RECITERS: ReciterItem[] = [
     nameEn: 'Yasser Al-Dosari',
     styleAr: 'إمام الحرم المكي • السعودية',
     styleEn: 'Imam of Makkah • KSA',
+    mp3ReciterId: 92,
+    mp3MoshafId: 92,
   },
   {
     id: 'qatami',
     nameAr: 'ناصر القطامي',
     nameEn: 'Nasser Al-Qatami',
-    styleAr: 'مرتل خاشع • السعودية',
-    styleEn: 'Murattal • KSA',
+    styleAr: 'حفص مرتل • السعودية',
+    styleEn: 'Hafs Murattal • KSA',
+    mp3ReciterId: 86,
+    mp3MoshafId: 86,
   },
   {
     id: 'ajmi',
     nameAr: 'أحمد بن علي العجمي',
     nameEn: 'Ahmed Al-Ajmi',
-    styleAr: 'مرتل • السعودية',
-    styleEn: 'Murattal • KSA',
+    styleAr: 'حفص مرتل • السعودية',
+    styleEn: 'Hafs Murattal • KSA',
+    mp3ReciterId: 5,
+    mp3MoshafId: 5,
   },
   {
     id: 'sudais',
@@ -201,6 +221,8 @@ export const FAMOUS_RECITERS: ReciterItem[] = [
     nameEn: 'Abdul Rahman Al-Sudais',
     styleAr: 'إمام الحرم المكي • السعودية',
     styleEn: 'Imam of Makkah • KSA',
+    mp3ReciterId: 54,
+    mp3MoshafId: 54,
   },
   {
     id: 'shuraim',
@@ -208,6 +230,8 @@ export const FAMOUS_RECITERS: ReciterItem[] = [
     nameEn: 'Saud Al-Shuraim',
     styleAr: 'إمام الحرم المكي سابقاً • السعودية',
     styleEn: 'Former Imam • KSA',
+    mp3ReciterId: 31,
+    mp3MoshafId: 31,
   },
   {
     id: 'hudhaify',
@@ -215,20 +239,61 @@ export const FAMOUS_RECITERS: ReciterItem[] = [
     nameEn: 'Ali Al-Hudhaify',
     styleAr: 'إمام الحرم النبوي • السعودية',
     styleEn: 'Imam of Madinah • KSA',
+    mp3ReciterId: 74,
+    mp3MoshafId: 74,
   },
   {
     id: 'abkar',
     nameAr: 'إدريس أبكر',
     nameEn: 'Idrees Abkar',
-    styleAr: 'تلاوة خاشعة • اليمن',
-    styleEn: 'Murattal • Yemen',
+    styleAr: 'حفص مرتل • اليمن',
+    styleEn: 'Hafs Murattal • Yemen',
+    mp3ReciterId: 12,
+    mp3MoshafId: 12,
   },
   {
     id: 'jalil',
     nameAr: 'خالد الجليل',
     nameEn: 'Khalid Al-Jalil',
-    styleAr: 'تلاوة مؤثرة • السعودية',
-    styleEn: 'Murattal • KSA',
+    styleAr: 'حفص مرتل • السعودية',
+    styleEn: 'Hafs Murattal • KSA',
+    mp3ReciterId: 20,
+    mp3MoshafId: 20,
+  },
+  {
+    id: 'qazabri',
+    nameAr: 'عمر القزابري',
+    nameEn: 'Omar Al-Qazabri',
+    styleAr: 'ورش عن نافع • المغرب',
+    styleEn: 'Warsh • Morocco',
+    mp3ReciterId: 80,
+    mp3MoshafId: 80,
+  },
+  {
+    id: 'kouchi',
+    nameAr: 'العيون الكوشي',
+    nameEn: 'Laayoune El Kouchi',
+    styleAr: 'ورش عن نافع • المغرب',
+    styleEn: 'Warsh • Morocco',
+    mp3ReciterId: 16,
+    mp3MoshafId: 16,
+  },
+  {
+    id: 'yassin',
+    nameAr: 'ياسين الجزائري',
+    nameEn: 'Yassin Al-Jazaery',
+    styleAr: 'ورش عن نافع • الجزائر',
+    styleEn: 'Warsh • Algeria',
+    mp3ReciterId: 14,
+    mp3MoshafId: 14,
   },
 ];
+
+export function findSurahByNumber(surahNumber: number): SurahItem | undefined {
+  return ALL_QURAN_SURAHS.find((s) => s.number === surahNumber);
+}
+
+export function findReciterByMp3Id(reciterId: number): ReciterItem | undefined {
+  return FAMOUS_RECITERS.find((r) => r.mp3ReciterId === reciterId);
+}
 

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   View,
   Text,
@@ -10,10 +10,16 @@ import {
   Modal,
   TextInput,
   Switch,
+  ActivityIndicator,
 } from 'react-native';
 import { COLORS, FONTS } from '../theme/colors';
 import { MobileUser } from './AuthScreen';
-import { clearMobileSession } from '../services/api';
+import {
+  ApiPlaylistDetail,
+  clearMobileSession,
+  leavePlaylistMobile,
+  listPlaylistDetailsMobile,
+} from '../services/api';
 import { MobileLanguage, MOBILE_TRANSLATIONS } from '../i18n/translations';
 import {
   SettingsIcon,
@@ -31,8 +37,8 @@ import {
   CloseIcon,
   CheckSmallIcon,
   TrashIcon,
-  PlayIcon,
-  PauseIcon,
+  FolderIcon,
+  LockIcon,
 } from '../components/HomeIcons';
 
 const MUSLIM_AVATAR = require('../../assets/young.png');
@@ -45,56 +51,13 @@ type SettingsModalType =
   | 'generalSettings'
   | 'signOutConfirm';
 
-interface FavoriteItem {
-  id: string;
-  titleAr: string;
-  titleEn: string;
-  qariAr: string;
-  qariEn: string;
-  duration: string;
-}
-
-const INITIAL_FAVORITES: FavoriteItem[] = [
-  {
-    id: 'fav-1',
-    titleAr: 'سورة الكهف (١-١٠)',
-    titleEn: 'Surah Al-Kahf (1–10)',
-    qariAr: 'مشاري راشد العفاسي',
-    qariEn: 'Mishary Rashid Alafasy',
-    duration: '06:45',
-  },
-  {
-    id: 'fav-2',
-    titleAr: 'سورة الرحمن كاملة',
-    titleEn: 'Surah Ar-Rahman',
-    qariAr: 'عبد الباسط عبد الصمد',
-    qariEn: 'AbdulBaset AbdulSamad',
-    duration: '04:12',
-  },
-  {
-    id: 'fav-3',
-    titleAr: 'خواطر وتدبر آيات السكينة',
-    titleEn: 'Quranic Tadabbur Podcast',
-    qariAr: 'الشيخ طارق وضيوفه',
-    qariEn: 'Sheikh Tariq & Guests',
-    duration: '18:30',
-  },
-  {
-    id: 'fav-4',
-    titleAr: 'حلقة نور الجمعة المباركة',
-    titleEn: 'Jumu’ah Circle Session',
-    qariAr: 'مجلس مباشر مسجل',
-    qariEn: 'Live Recorded Session',
-    duration: '45:10',
-  },
-];
-
 interface ProfileScreenProps {
   lang: MobileLanguage;
   onToggleLang: () => void;
   user: MobileUser;
   onLogout: () => void;
   onBackToHome: () => void;
+  onOpenPlaylist?: (playlistId: number) => void;
 }
 
 export const ProfileScreen: React.FC<ProfileScreenProps> = ({
@@ -103,6 +66,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
   user,
   onLogout,
   onBackToHome,
+  onOpenPlaylist,
 }) => {
   const t = MOBILE_TRANSLATIONS[lang];
   const isRtl = t.isRtl;
@@ -134,9 +98,34 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
   const [autoPlayNext, setAutoPlayNext] = useState(true);
   const [quranScript, setQuranScript] = useState<'hafs' | 'warsh'>('hafs');
 
-  // Favorites State
-  const [favorites, setFavorites] = useState<FavoriteItem[]>(INITIAL_FAVORITES);
-  const [playingFavId, setPlayingFavId] = useState<string | null>(null);
+  // Saved Playlists State (Live from Backend)
+  const [savedPlaylists, setSavedPlaylists] = useState<ApiPlaylistDetail[]>([]);
+  const [isLoadingSaved, setIsLoadingSaved] = useState(false);
+
+  useEffect(() => {
+    if (activeModal !== 'favPlaylists') return;
+    let cancelled = false;
+    setIsLoadingSaved(true);
+    listPlaylistDetailsMobile()
+      .then((items) => {
+        if (!cancelled) {
+          setSavedPlaylists(items.filter((pl) => pl.is_member));
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setSavedPlaylists([]);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setIsLoadingSaved(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeModal]);
 
   const handleSignOut = () => {
     setActiveModal('none');
@@ -152,8 +141,13 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
     }, 900);
   };
 
-  const handleRemoveFavorite = (id: string) => {
-    setFavorites((prev) => prev.filter((item) => item.id !== id));
+  const handleUnsavePlaylist = async (playlistId: number) => {
+    try {
+      await leavePlaylistMobile(playlistId);
+      setSavedPlaylists((prev) => prev.filter((item) => item.id !== playlistId));
+    } catch {
+      // Keep item in list if request fails
+    }
   };
 
   return (
@@ -701,60 +695,68 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
                 {t.favPlaylistsDesc}
               </Text>
 
-              {favorites.length === 0 ? (
+              {isLoadingSaved ? (
+                <View style={styles.emptyContainer}>
+                  <ActivityIndicator size="small" color="#D4AF37" />
+                </View>
+              ) : savedPlaylists.length === 0 ? (
                 <View style={styles.emptyContainer}>
                   <Text style={styles.emptyText}>{t.favPlaylistsEmpty}</Text>
                 </View>
               ) : (
-                favorites.map((item) => {
-                  const isPlaying = playingFavId === item.id;
+                savedPlaylists.map((item) => {
+                  const isOwner =
+                    item.is_owner || item.owner_id === Number(user.id);
                   return (
-                    <View
+                    <TouchableOpacity
                       key={item.id}
                       style={[styles.favItemRow, isRtl && styles.rtlRow]}
+                      activeOpacity={0.8}
+                      onPress={() => {
+                        setActiveModal('none');
+                        onOpenPlaylist?.(item.id);
+                      }}
                     >
-                      {/* Play Button */}
-                      <TouchableOpacity
-                        style={[
-                          styles.favPlayBtn,
-                          isPlaying && styles.favPlayBtnActive,
-                        ]}
-                        onPress={() =>
-                          setPlayingFavId(isPlaying ? null : item.id)
-                        }
-                      >
-                        {isPlaying ? (
-                          <PauseIcon size={14} color="#0A221C" />
+                      <View style={styles.favPlayBtn}>
+                        {item.visibility === 'private' ? (
+                          <LockIcon size={15} color="#0A221C" />
                         ) : (
-                          <PlayIcon size={14} color="#0A221C" />
+                          <FolderIcon size={16} color="#0A221C" />
                         )}
-                      </TouchableOpacity>
+                      </View>
 
-                      {/* Content */}
                       <View
                         style={[
                           styles.favItemTextCol,
                           isRtl ? styles.alignRtl : styles.alignLtr,
                         ]}
                       >
-                        <Text style={styles.favItemTitle}>
-                          {lang === 'ar' ? item.titleAr : item.titleEn}
+                        <Text style={styles.favItemTitle} numberOfLines={1}>
+                          {item.name}
                         </Text>
-                        <Text style={styles.favItemQari}>
-                          {lang === 'ar' ? item.qariAr : item.qariEn} •{' '}
-                          {item.duration}
+                        <Text style={styles.favItemQari} numberOfLines={1}>
+                          {item.tracks.length}{' '}
+                          {lang === 'ar' ? 'سور' : 'Surahs'} •{' '}
+                          {isOwner
+                            ? lang === 'ar'
+                              ? 'قائمتك'
+                              : 'Owned by you'
+                            : lang === 'ar'
+                              ? 'محفوظة'
+                              : 'Saved'}
                         </Text>
                       </View>
 
-                      {/* Delete / Remove Action */}
-                      <TouchableOpacity
-                        style={styles.removeFavBtn}
-                        onPress={() => handleRemoveFavorite(item.id)}
-                        hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                      >
-                        <TrashIcon size={17} color="#8A9E96" />
-                      </TouchableOpacity>
-                    </View>
+                      {!isOwner && (
+                        <TouchableOpacity
+                          style={styles.removeFavBtn}
+                          onPress={() => handleUnsavePlaylist(item.id)}
+                          hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                        >
+                          <TrashIcon size={17} color="#8A9E96" />
+                        </TouchableOpacity>
+                      )}
+                    </TouchableOpacity>
                   );
                 })
               )}

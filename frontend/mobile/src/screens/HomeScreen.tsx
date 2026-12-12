@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   View,
   Text,
@@ -12,7 +12,11 @@ import {
 } from 'react-native';
 import { COLORS, FONTS } from '../theme/colors';
 import { MobileUser } from './AuthScreen';
-import { clearMobileSession } from '../services/api';
+import {
+  ApiPlaylistDetail,
+  clearMobileSession,
+  listPlaylistDetailsMobile,
+} from '../services/api';
 import {
   MobileLanguage,
   MOBILE_TRANSLATIONS,
@@ -31,7 +35,6 @@ import {
   ChevronRightIcon,
   ClockIcon,
   FolderIcon,
-  PodcastIcon,
   ThreeDotsIcon,
   GlobeIcon,
   SignOutIcon,
@@ -141,42 +144,6 @@ const SAMPLE_COMMUNITIES: CommunityItem[] = [
   },
 ];
 
-interface PlaylistFolderItem {
-  id: string;
-  kind: 'folder' | 'podcast';
-  titleKey: 'folder1Title' | 'folder2Title' | 'folder3Title';
-  subtitleKey: 'folder1Subtitle' | 'folder2Subtitle' | 'folder3Subtitle';
-  badgeKey: 'folder1Badge' | 'folder2Badge' | 'folder3Badge';
-  metaKey: 'folder1Meta' | 'folder2Meta' | 'folder3Meta';
-}
-
-const SAMPLE_PLAYLIST_FOLDERS: PlaylistFolderItem[] = [
-  {
-    id: 'f-1',
-    kind: 'folder',
-    titleKey: 'folder1Title',
-    subtitleKey: 'folder1Subtitle',
-    badgeKey: 'folder1Badge',
-    metaKey: 'folder1Meta',
-  },
-  {
-    id: 'f-2',
-    kind: 'podcast',
-    titleKey: 'folder2Title',
-    subtitleKey: 'folder2Subtitle',
-    badgeKey: 'folder2Badge',
-    metaKey: 'folder2Meta',
-  },
-  {
-    id: 'f-3',
-    kind: 'folder',
-    titleKey: 'folder3Title',
-    subtitleKey: 'folder3Subtitle',
-    badgeKey: 'folder3Badge',
-    metaKey: 'folder3Meta',
-  },
-];
-
 interface HomeScreenProps {
   lang: MobileLanguage;
   onToggleLang: () => void;
@@ -196,14 +163,25 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   const [activePlayingId, setActivePlayingId] = useState<string>('rec-kahf');
   const [selectedPlaylistId, setSelectedPlaylistId] = useState<string>('');
   const [isMenuOpen, setIsMenuOpen] = useState(false);
+  const [homePlaylists, setHomePlaylists] = useState<ApiPlaylistDetail[]>([]);
 
-  const handleOpenPlaylist = (folderId: string) => {
-    const mapId: Record<string, string> = {
-      'f-1': 'pl-wird-evening',
-      'f-2': 'pl-tadabbur-podcast',
-      'f-3': 'pl-rare-masterpieces',
+  useEffect(() => {
+    if (activeTab !== 'home') return;
+    let cancelled = false;
+    listPlaylistDetailsMobile()
+      .then((items) => {
+        if (!cancelled) setHomePlaylists(items.slice(0, 3));
+      })
+      .catch(() => {
+        // Keep previous preview items on transient network error
+      });
+    return () => {
+      cancelled = true;
     };
-    setSelectedPlaylistId(mapId[folderId] || 'pl-wird-evening');
+  }, [activeTab]);
+
+  const handleOpenPlaylist = (playlistId: number) => {
+    setSelectedPlaylistId(String(playlistId));
     setActiveTab('playlist');
   };
 
@@ -222,6 +200,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           user={user}
           onLogout={onLogout}
           onBackToHome={() => setActiveTab('home')}
+          onOpenPlaylist={handleOpenPlaylist}
         />
       ) : activeTab === 'community' ? (
         <CommunityScreen
@@ -576,28 +555,61 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               </TouchableOpacity>
             </View>
 
-            {/* BORDERLESS Playlist / Folders Card */}
+            {/* BORDERLESS Playlist / Folders Card (Live from Backend) */}
             <View style={styles.borderlessCard}>
-              {SAMPLE_PLAYLIST_FOLDERS.map((folder, index) => (
+              {homePlaylists.length === 0 ? (
                 <TouchableOpacity
-                  key={folder.id}
-                  style={[
-                    styles.folderItemRow,
-                    index < SAMPLE_PLAYLIST_FOLDERS.length - 1 && styles.itemDivider,
-                  ]}
-                  onPress={() => handleOpenPlaylist(folder.id)}
+                  style={styles.folderItemRow}
+                  onPress={() => {
+                    setSelectedPlaylistId('');
+                    setActiveTab('playlist');
+                  }}
                   activeOpacity={0.6}
                 >
-                    {/* Folder / Podcast Icon Circle */}
+                  <View style={styles.folderIconCircle}>
+                    <FolderIcon size={20} color="#D4AF37" />
+                  </View>
+                  <View style={styles.itemContentBlock}>
+                    <View style={styles.folderTitleLine}>
+                      <Text
+                        style={[
+                          styles.itemTitle,
+                          { fontFamily: FONTS.tajawal },
+                        ]}
+                        numberOfLines={1}
+                      >
+                        {lang === 'ar'
+                          ? 'أنشئ قائمة الاستماع الأولى'
+                          : 'Create your first playlist'}
+                      </Text>
+                    </View>
+                    <Text style={styles.itemSubtitle} numberOfLines={1}>
+                      {lang === 'ar'
+                        ? 'أضف سور القرآن الكريم وشاركها مع أصدقائك'
+                        : 'Add full Surahs and invite companions by username'}
+                    </Text>
+                  </View>
+                  <View style={styles.folderMetaBadge}>
+                    <Text style={styles.folderMetaBadgeText}>
+                      {lang === 'ar' ? 'جديد +' : 'New +'}
+                    </Text>
+                  </View>
+                </TouchableOpacity>
+              ) : (
+                homePlaylists.map((playlist, index) => (
+                  <TouchableOpacity
+                    key={playlist.id}
+                    style={[
+                      styles.folderItemRow,
+                      index < homePlaylists.length - 1 && styles.itemDivider,
+                    ]}
+                    onPress={() => handleOpenPlaylist(playlist.id)}
+                    activeOpacity={0.6}
+                  >
                     <View style={styles.folderIconCircle}>
-                      {folder.kind === 'podcast' ? (
-                        <PodcastIcon size={20} color="#D4AF37" />
-                      ) : (
-                        <FolderIcon size={20} color="#D4AF37" />
-                      )}
+                      <FolderIcon size={20} color="#D4AF37" />
                     </View>
 
-                    {/* Folder Details */}
                     <View style={styles.itemContentBlock}>
                       <View style={styles.folderTitleLine}>
                         <Text
@@ -607,22 +619,42 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                           ]}
                           numberOfLines={1}
                         >
-                          {t[folder.titleKey]}
+                          {playlist.name}
                         </Text>
                       </View>
                       <Text style={styles.itemSubtitle} numberOfLines={1}>
-                        {t[folder.subtitleKey]}
+                        {playlist.tracks.length}{' '}
+                        {lang === 'ar' ? 'سور' : 'Surahs'} •{' '}
+                        {playlist.member_count}{' '}
+                        {lang === 'ar' ? 'أعضاء' : 'members'} •{' '}
+                        {playlist.is_owner || playlist.owner_id === Number(user.id)
+                          ? lang === 'ar'
+                            ? 'قائمتك'
+                            : 'Owned by you'
+                          : playlist.is_member
+                            ? lang === 'ar'
+                              ? 'محفوظة'
+                              : 'Saved'
+                            : lang === 'ar'
+                              ? 'قائمة عامة'
+                              : 'Public'}
                       </Text>
                     </View>
 
-                    {/* Folder Metadata / Category Badge */}
                     <View style={styles.folderMetaBadge}>
                       <Text style={styles.folderMetaBadgeText}>
-                        {t[folder.badgeKey]}
+                        {playlist.visibility === 'private'
+                          ? lang === 'ar'
+                            ? 'خاصة'
+                            : 'Private'
+                          : lang === 'ar'
+                            ? 'عامة'
+                            : 'Public'}
                       </Text>
                     </View>
                   </TouchableOpacity>
-                ))}
+                ))
+              )}
             </View>
           </View>
 
