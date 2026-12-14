@@ -7,8 +7,16 @@ from redis_fastapi import AsyncRedisDep
 from app.core.rate_limit import make_rate_limit
 from app.dependences import SessionDep
 from app.modules.users.model import User
-from app.modules.users.schema import UserResponse, VerificationRequest
-from app.modules.users.service import get_current_user, verify_email_code
+from app.modules.users.schema import (
+  PasswordChangeRequest,
+  UserResponse,
+  VerificationRequest,
+)
+from app.modules.users.service import (
+  change_password,
+  get_current_user,
+  verify_email_code,
+)
 
 router = APIRouter(prefix="/users", tags=["users"])
 
@@ -77,3 +85,13 @@ async def verify_email(
 ):
   await verify_email_code(user_id, body.code, session, redis)
   return {"message": f"User {user_id} verified successfully"}
+
+
+@router.post("/me/password", dependencies=[Depends(verify_rate_limit)])
+async def change_my_password(
+  body: PasswordChangeRequest,
+  current_user: Annotated[User, Depends(get_current_active_user)],
+  session: SessionDep,
+):
+  change_password(current_user, body.old_password, body.new_password, session)
+  return {"message": "Password changed successfully"}

@@ -14,8 +14,10 @@ services:
     #      size: 134217728 # 128*2^20 bytes = 128Mb
     environment:
       POSTGRES_PASSWORD: "${POSTGRES_PASSWORD}"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
     ports:
-      - 5432:5432
+      - 127.0.0.1:5434:5432
   redis:
     container_name: redis
     image: redis:8.12-alpine3.23
@@ -34,4 +36,19 @@ services:
       resources:
         limits:
           memory: 500M
-          
+  cloudbeaver:
+    container_name: cloudbeaver
+    image: dbeaver/cloudbeaver:latest
+    restart: unless-stopped
+    depends_on:
+      - db
+    ports:
+      - 127.0.0.1:8978:8978
+    volumes:
+      - cloudbeaver-data:/opt/cloudbeaver/workspace
+      # Pre-seeds the Postgres connection (no password stored in the file)
+      - ./docker/cloudbeaver/initial-data-sources.conf:/opt/cloudbeaver/conf/initial-data-sources.conf:ro
+
+volumes:
+  pgdata:
+  cloudbeaver-data:

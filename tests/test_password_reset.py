@@ -109,6 +109,26 @@ def test_reset_token_is_single_use(client, session, redis, monkeypatch):
   assert replay.json()["detail"] == "invalid or expired reset token"
 
 
+def test_forgot_password_sends_only_once_until_expiry(client, monkeypatch):
+  async def no_email(*args, **kwargs):
+    return None
+
+  monkeypatch.setattr("app.modules.users.service.send_verification_email", no_email)
+
+  sent = []
+
+  async def fake_send(username, email, token):
+    sent.append(token)
+
+  monkeypatch.setattr("app.modules.auth.service.send_password_reset_email", fake_send)
+  monkeypatch.setattr("secrets.token_urlsafe", lambda n=32: f"reset-token-{len(sent)}")
+
+  register(client)
+  client.post("/api/v1/auth/forgot-password", json={"email": "alice@example.com"})
+  client.post("/api/v1/auth/forgot-password", json={"email": "alice@example.com"})
+  assert sent == ["reset-token-0"]
+
+
 def test_invalid_reset_token_rejected(client):
   response = client.post(
     "/api/v1/auth/reset-password",

@@ -9,6 +9,7 @@ from app.core.rate_limit import make_rate_limit
 from app.dependences import SessionDep
 from app.modules.auth.schema import (
   ForgotPasswordRequest,
+  ResendVerificationRequest,
   ResetPasswordRequest,
   Token,
 )
@@ -19,7 +20,7 @@ from app.modules.auth.service import (
   reset_password,
 )
 from app.modules.users.schema import UserRegistrationResponse
-from app.modules.users.service import create_new_user
+from app.modules.users.service import create_new_user, resend_verification_email
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -70,6 +71,18 @@ async def forgot_password(
 ):
   await request_password_reset(body, session, redis)
   return {"message": "If the account exists, a reset code was sent"}
+
+
+@router.post(
+  "/resend-verification",
+  dependencies=[Depends(register_rate_limit)],
+  summary="Resend verification code",
+)
+async def resend_verification(
+  body: ResendVerificationRequest, session: SessionDep, redis: AsyncRedisDep
+):
+  await resend_verification_email(body.email, session, redis)
+  return {"message": "If the account exists, a verification code was sent"}
 
 
 def _reset_page(token: str) -> str:
