@@ -1,5 +1,6 @@
 from datetime import timedelta
 from functools import lru_cache
+from typing import Literal
 
 from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -22,6 +23,7 @@ class Settings(BaseSettings):
   host: str = "localhost"
   port: int = 8000
   app_public_url: str = "http://localhost:8000"
+  google_post_login_redirect: str = "/api/v1/auth/google/success"
 
   # Database
   database_url: str
@@ -31,6 +33,11 @@ class Settings(BaseSettings):
   # Authentication
   secret_key: SecretStr
   access_token_expire_minutes: int = 30
+  refresh_token_expire_days: int = 7
+  auth_cookie_name: str = "mr_access"
+  refresh_cookie_name: str = "mr_refresh"
+  auth_cookie_secure: bool = True
+  auth_cookie_samesite: Literal["lax", "strict", "none"] = "lax"
 
   google_client_id: str
   google_client_secret: str

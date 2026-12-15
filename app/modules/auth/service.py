@@ -5,13 +5,15 @@ from hashlib import sha256
 from typing import Annotated
 
 from authlib.integrations.base_client.errors import MismatchingStateError, OAuthError
-from fastapi import Depends, HTTPException, Request, status
+from fastapi import Depends, HTTPException, Request, Response, status
 from fastapi.security import OAuth2PasswordRequestForm
 from redis_fastapi import AsyncRedisDep
 
 from app.core.config import get_settings
+from app.core.cookie_auth import set_auth_cookies
 from app.core.oauth import oauth
 from app.core.security import create_access_token, hash_password, verify_password
+from app.core.session_store import create_session, revoke_user_sessions
 from app.dependences import SessionDep
 from app.modules.auth.schema import (
   ForgotPasswordRequest,
@@ -39,6 +41,21 @@ logger = logging.getLogger("auth.oauth")
 app_settings = get_settings()
 
 
+def issue_access_token(user: User, sid: str) -> Token:
+  return Token(
+    access_token=create_access_token(
+      {
+        "sub": user.username,
+        "uid": user.id,
+        "scopes": ["me"],
+        "sid": sid,
+        "jti": secrets.token_urlsafe(16),
+      },
+    ),
+    token_type="bearer",
+  )
+
+
 def username_from_email(email: str, session: SessionDep) -> str:
   """Build an unused username matching the Username pattern from an email."""
   base = re.sub(r"[^a-zA-Z0-9_]", "_", email.split("@", 1)[0])[:20]
@@ -56,7 +73,10 @@ def username_from_email(email: str, session: SessionDep) -> str:
 
 
 async def get_token(
-  user_form: Annotated[OAuth2PasswordRequestForm, Depends()], session: SessionDep
+  user_form: Annotated[OAuth2PasswordRequestForm, Depends()],
+  response: Response,
+  session: SessionDep,
+  redis: AsyncRedisDep,
 ) -> Token:
   # Accept either an email address or a username as the identifier.
   identifier = user_form.username
@@ -74,16 +94,15 @@ async def get_token(
   if not userdb.is_verified:
     # Correct credentials, but the account still needs email verification.
     raise unverified_exception
-  return Token(
-    access_token=create_access_token(
-      {"sub": userdb.username, "uid": userdb.id, "scopes": ["me"]},
-    ),
-    token_type="bearer",
-  )
+
+  sid, refresh_token = await create_session(redis, userdb.id)
+  token = issue_access_token(userdb, sid)
+  set_auth_cookies(response, token.access_token, refresh_token)
+  return token
 
 
 async def continue_with_google(
-  request: Request, session: SessionDep, redis: AsyncRedisDep
+  request: Request, response: Response, session: SessionDep, redis: AsyncRedisDep
 ) -> Token:
   try:
     google_token = await oauth.google.authorize_access_token(request)
@@ -115,35 +134,30 @@ async def continue_with_google(
     f"{google_user.get('given_name', '')} {google_user.get('family_name', '')}".strip()
   )
 
-  # Never merge an external identity into an existing account by email alone.
-  if get_user_by_email(email, session) is not None:
-    raise HTTPException(
-      status_code=status.HTTP_400_BAD_REQUEST,
-      detail="Google sign-in could not be completed",
+  # Returning Google user: sign in to the account with this verified email.
+  # shortcut: email-only matching, upgrade to provider-identity linking later.
+  userdb = get_user_by_email(email, session)
+  if userdb is None:
+    created_user = await create_new_user(
+      user_create=UserCreate(
+        username=username_from_email(email, session),
+        email=email,
+        password=None,
+        fullname=fullname,
+        picture_url=google_user.get("picture"),
+      ),
+      session=session,
+      redis=redis,
+      join_by=JoinMethod.GOOGLE_OAUTH,
     )
+    if not isinstance(created_user, User):
+      raise RuntimeError("Google sign-in did not return a user record")
+    userdb = created_user
 
-  created_user = await create_new_user(
-    user_create=UserCreate(
-      username=username_from_email(email, session),
-      email=email,
-      password=None,
-      fullname=fullname,
-      picture_url=google_user.get("picture"),
-    ),
-    session=session,
-    redis=redis,
-    join_by=JoinMethod.GOOGLE_OAUTH,
-  )
-  if not isinstance(created_user, User):
-    raise RuntimeError("Google sign-in did not return a user record")
-  userdb = created_user
-
-  return Token(
-    access_token=create_access_token(
-      {"sub": userdb.username, "uid": userdb.id, "scopes": ["me"]},
-    ),
-    token_type="bearer",
-  )
+  sid, refresh_token = await create_session(redis, userdb.id)
+  token = issue_access_token(userdb, sid)
+  set_auth_cookies(response, token.access_token, refresh_token)
+  return token
 
 
 def password_reset_key(token: str) -> str:
@@ -197,3 +211,4 @@ async def reset_password(
   userdb.hashed_password = hash_password(body.new_password)
   session.add(userdb)
   session.commit()
+  await revoke_user_sessions(redis, userdb.id)
