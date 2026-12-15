@@ -1,6 +1,5 @@
 export type PlanTier = 'free' | 'premium';
 export type VisibilityLevel = 'public' | 'friends' | 'private';
-export type VoteLicenseType = 'open' | 'invited_only' | 'place_and_time';
 
 export interface UserProfile {
   id: string;
@@ -9,39 +8,5 @@ export interface UserProfile {
   plan: PlanTier;
   favoriteQari: string;
   visibility: VisibilityLevel;
-}
-
-export interface SurahRecitationTrack {
-  id: string;
-  surahNumber: number;
-  surahNameArabic: string;
-  surahNameEnglish: string;
-  englishMeaning: string;
-  ayahRange: string;
-  qariName: string;
-  qariStyle: 'Murattal' | 'Mujawwad';
-  durationFormatted: string;
-  audioPreviewUrl: string;
-  votesCount: number;
-  hasVoted: boolean;
-  suggestedBy: string;
-  isCurrentlyPlaying?: boolean;
-  sampleArabicVerse: string;
-  sampleEnglishTranslation: string;
-}
-
-export interface MajlisEventRoom {
-  id: string;
-  name: string;
-  subtitle: string;
-  hostName: string;
-  visibility: 'public' | 'private';
-  voteLicense: VoteLicenseType;
-  locationLabel?: string;
-  radiusMeters?: number;
-  activeWindowLabel?: string;
-  listenersCount: number;
-  isBeaconNearby?: boolean;
-  queue: SurahRecitationTrack[];
 }
 

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
   View,
   Text,
@@ -6,17 +6,52 @@ import {
   TouchableOpacity,
   StyleSheet,
   ScrollView,
+  FlatList,
+  Keyboard,
   Platform,
   Modal,
   Image,
 } from 'react-native';
+import {
+  useAudioPlayer,
+  useAudioPlayerStatus,
+  setAudioModeAsync,
+} from 'expo-audio';
 import { COLORS, FONTS } from '../theme/colors';
 import { MobileUser } from './AuthScreen';
 import {
   ApiPlaylistDetail,
+  ApiVoteEventSummary,
+  MobileRecentRecitation,
+  MobileSearchHistoryItem,
+  clearMobileSearchHistory,
   clearMobileSession,
+  getSavedMobileAvatarUri,
   listPlaylistDetailsMobile,
+  listVoteEventsMobile,
+  loadMobileFavoriteReciterId,
+  loadMobileRecentRecitations,
+  loadMobileSearchHistory,
+  recordMobileRecentRecitation,
+  recordMobileSearchHistoryItem,
+  removeMobileSearchHistoryItem,
 } from '../services/api';
+import {
+  ALL_QURAN_SURAHS,
+  FAMOUS_RECITERS,
+  MobileRiwayah,
+  ReciterItem,
+  SurahItem,
+  buildMobileSurahAudioUrl,
+  detectMobileTrackRiwayah,
+  findReciterById,
+  findReciterByMp3Id,
+  findSurahByNumber,
+  normalizeQuranSearchText,
+  reciterSupportsRiwayah,
+  resolveMobileReciterMoshaf,
+  resolveMobileTrackRef,
+} from '../data/quranCatalog';
 import {
   MobileLanguage,
   MOBILE_TRANSLATIONS,
@@ -40,115 +75,43 @@ import {
   SignOutIcon,
   PlayIcon,
   PauseIcon,
+  CloseIcon,
+  ArrowBackIcon,
+  MobileReciterPortrait,
+  QuranBookIcon,
 } from '../components/HomeIcons';
 
 const MUSLIM_AVATAR = require('../../assets/young.png');
 
 type TabKey = 'home' | 'playlist' | 'community' | 'profile';
 
-interface RecentRecitation {
-  id: string;
-  surahPillEn: string;
-  surahPillAr: string;
-  primaryQariEn: string;
-  primaryQariAr: string;
-  secondaryQariEn: string;
-  secondaryQariAr: string;
-  duration: string;
+function formatHomePlayedAgo(playedAtMs: number, lang: MobileLanguage): string {
+  const diffSec = Math.max(0, Math.floor((Date.now() - playedAtMs) / 1000));
+  if (diffSec < 60) return lang === 'ar' ? 'الآن' : 'Just now';
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return lang === 'ar' ? `${diffMin} د` : `${diffMin}m ago`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return lang === 'ar' ? `${diffHr} س` : `${diffHr}h ago`;
+  const diffDay = Math.floor(diffHr / 24);
+  return lang === 'ar' ? `${diffDay} ي` : `${diffDay}d ago`;
 }
-
-const RECENT_RECITATIONS: RecentRecitation[] = [
-  {
-    id: 'rec-kahf',
-    surahPillEn: 'Surah Al-Kahf (1–10)',
-    surahPillAr: 'سورة الكهف (١-١٠)',
-    primaryQariEn: 'Mishary Rashid Alafasy',
-    primaryQariAr: 'مشاري راشد العفاسي',
-    secondaryQariEn: 'AbdulBaset AbdulSamad',
-    secondaryQariAr: 'عبد الباسط عبد الصمد',
-    duration: '06:45',
-  },
-  {
-    id: 'rec-rahman',
-    surahPillEn: 'Surah Ar-Rahman',
-    surahPillAr: 'سورة الرحمن',
-    primaryQariEn: 'AbdulBaset AbdulSamad',
-    primaryQariAr: 'عبد الباسط عبد الصمد',
-    secondaryQariEn: 'Mishary Rashid Alafasy',
-    secondaryQariAr: 'مشاري راشد العفاسي',
-    duration: '04:12',
-  },
-  {
-    id: 'rec-yasin',
-    surahPillEn: 'Surah Ya-Sin (1–19)',
-    surahPillAr: 'سورة يسٓ (١-١٩)',
-    primaryQariEn: 'Mahmoud Khalil Al-Husary',
-    primaryQariAr: 'محمود خليل الحصري',
-    secondaryQariEn: 'Nasser Al Qatami',
-    secondaryQariAr: 'ناصر القطامي',
-    duration: '05:20',
-  },
-  {
-    id: 'rec-mulk',
-    surahPillEn: 'Surah Al-Mulk',
-    surahPillAr: 'سورة الملك',
-    primaryQariEn: 'Nasser Al Qatami',
-    primaryQariAr: 'ناصر القطامي',
-    secondaryQariEn: 'Saad Al-Ghamdi',
-    secondaryQariAr: 'سعد الغامدي',
-    duration: '03:45',
-  },
-];
-
-interface CommunityItem {
-  id: string;
-  nameEn: string;
-  nameAr: string;
-  hostEn: string;
-  hostAr: string;
-  surahEn: string;
-  surahAr: string;
-  listeners: number;
-}
-
-const SAMPLE_COMMUNITIES: CommunityItem[] = [
-  {
-    id: 'c-1',
-    nameEn: 'Jumu’ah Nur Circle',
-    nameAr: 'حلقة نور الجمعة المباركة',
-    hostEn: 'Sheikh Tariq',
-    hostAr: 'الشيخ طارق',
-    surahEn: 'Surah Al-Kahf',
-    surahAr: 'سورة الكهف',
-    listeners: 184,
-  },
-  {
-    id: 'c-2',
-    nameEn: 'Masjid Al-Noor Tadabbur',
-    nameAr: 'مجلس تدبر مسجد النور',
-    hostEn: 'Imam Zaid Al-Ansari',
-    hostAr: 'الإمام زيد الأنصاري',
-    surahEn: 'Surah Ar-Rahman',
-    surahAr: 'سورة الرحمن',
-    listeners: 62,
-  },
-  {
-    id: 'c-3',
-    nameEn: 'Fajr Hifz & Muraja’ah',
-    nameAr: 'حلقة الفجر للحفظ والمراجعة',
-    hostEn: 'Hafiz Yusuf M.',
-    hostAr: 'الحافظ يوسف',
-    surahEn: 'Juz’ Amma',
-    surahAr: 'جزء عم',
-    listeners: 28,
-  },
-];
 
 interface HomeScreenProps {
   lang: MobileLanguage;
   onToggleLang: () => void;
   user: MobileUser;
   onLogout: () => void;
+}
+
+interface ActiveHomeAudioTrack {
+  key: string;
+  surahNumber: number;
+  surahNameAr: string;
+  surahNameEn: string;
+  reciterNameAr: string;
+  reciterNameEn: string;
+  riwayah: MobileRiwayah;
+  audioUrl: string;
 }
 
 export const HomeScreen: React.FC<HomeScreenProps> = ({
@@ -160,14 +123,95 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   const t = MOBILE_TRANSLATIONS[lang];
   const [activeTab, setActiveTab] = useState<TabKey>('home');
   const [searchQuery, setSearchQuery] = useState('');
-  const [activePlayingId, setActivePlayingId] = useState<string>('rec-kahf');
+  const [isSearchFocused, setIsSearchFocused] = useState(false);
+  const [searchHistory, setSearchHistory] = useState<MobileSearchHistoryItem[]>(
+    []
+  );
+  const [favoriteReciterId, setFavoriteReciterId] = useState<string>(
+    FAMOUS_RECITERS[0].id
+  );
+  const [openSettingsOnProfileMount, setOpenSettingsOnProfileMount] =
+    useState(false);
+
+  // Case A: Selected Surah -> Favorite Reciter Popup
+  const [selectedPopupSurah, setSelectedPopupSurah] =
+    useState<SurahItem | null>(null);
+  const [popupRiwayah, setPopupRiwayah] = useState<MobileRiwayah>('hafs');
+
+  // Case B: Selected Reciter -> Full Reciter Page (same structure as Web)
+  const [activePageReciter, setActivePageReciter] =
+    useState<ReciterItem | null>(null);
+  const [reciterPageRiwayah, setReciterPageRiwayah] =
+    useState<MobileRiwayah>('hafs');
+  const [reciterPageSurahQuery, setReciterPageSurahQuery] = useState('');
+
   const [selectedPlaylistId, setSelectedPlaylistId] = useState<string>('');
+  const [selectedCommunityEventId, setSelectedCommunityEventId] = useState<
+    number | null
+  >(null);
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [homePlaylists, setHomePlaylists] = useState<ApiPlaylistDetail[]>([]);
+  const [homeVoteEvents, setHomeVoteEvents] = useState<ApiVoteEventSummary[]>(
+    []
+  );
+  const [recentRecitations, setRecentRecitations] = useState<
+    MobileRecentRecitation[]
+  >([]);
+  const [playingRecentKey, setPlayingRecentKey] = useState<string | null>(null);
+  const [activeAudioTrack, setActiveAudioTrack] =
+    useState<ActiveHomeAudioTrack | null>(null);
+  const homePlayer = useAudioPlayer(null);
+  const homePlayerStatus = useAudioPlayerStatus(homePlayer);
+  const [avatarUri, setAvatarUri] = useState<string | null>(null);
+
+  const favoriteReciter = useMemo(
+    () => findReciterById(favoriteReciterId) || FAMOUS_RECITERS[0],
+    [favoriteReciterId]
+  );
 
   useEffect(() => {
-    if (activeTab !== 'home') return;
+    setAudioModeAsync({
+      playsInSilentMode: true,
+      interruptionMode: 'doNotMix',
+    }).catch(() => {
+      // Ignore audio mode error on unsupported runtime
+    });
+  }, []);
+
+  useEffect(() => {
     let cancelled = false;
+    getSavedMobileAvatarUri(user.id).then((saved) => {
+      if (!cancelled) setAvatarUri(saved);
+    });
+    loadMobileFavoriteReciterId(user.id).then((savedRecId) => {
+      if (!cancelled) setFavoriteReciterId(savedRecId);
+    });
+    loadMobileSearchHistory(user.id).then((hist) => {
+      if (!cancelled) setSearchHistory(hist);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [user.id]);
+
+  useEffect(() => {
+    if (activeTab !== 'home') {
+      try {
+        homePlayer.pause();
+      } catch {
+        // Ignore pause error
+      }
+      setPlayingRecentKey(null);
+      setActiveAudioTrack(null);
+      return;
+    }
+    let cancelled = false;
+    loadMobileFavoriteReciterId(user.id).then((savedRecId) => {
+      if (!cancelled) setFavoriteReciterId(savedRecId);
+    });
+    loadMobileRecentRecitations(user.id).then((items) => {
+      if (!cancelled) setRecentRecitations(items);
+    });
     listPlaylistDetailsMobile()
       .then((items) => {
         if (!cancelled) setHomePlaylists(items.slice(0, 3));
@@ -175,18 +219,243 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
       .catch(() => {
         // Keep previous preview items on transient network error
       });
+    listVoteEventsMobile()
+      .then((events) => {
+        if (!cancelled) setHomeVoteEvents(events.slice(0, 3));
+      })
+      .catch(() => {
+        // Keep previous preview items on transient network error
+      });
     return () => {
       cancelled = true;
     };
-  }, [activeTab]);
+  }, [activeTab, homePlayer, user.id]);
+
+  useEffect(() => {
+    if (homePlayerStatus.didJustFinish) {
+      setPlayingRecentKey(null);
+    }
+  }, [homePlayerStatus.didJustFinish]);
+
+  // Live search filtering: two cases — Reciters and Surahs
+  const normalizedSearch = useMemo(
+    () => normalizeQuranSearchText(searchQuery),
+    [searchQuery]
+  );
+
+  const matchedReciters = useMemo(() => {
+    if (!normalizedSearch) return [];
+    return FAMOUS_RECITERS.filter((rec) => {
+      const en = normalizeQuranSearchText(rec.nameEn);
+      const ar = normalizeQuranSearchText(rec.nameAr);
+      return en.includes(normalizedSearch) || ar.includes(normalizedSearch);
+    });
+  }, [normalizedSearch]);
+
+  const matchedSurahs = useMemo(() => {
+    if (!normalizedSearch) return [];
+    const strippedQuery = normalizedSearch
+      .replace(/^(surah|surat|سوره)\s+/i, '')
+      .trim();
+    if (!strippedQuery) return ALL_QURAN_SURAHS.slice(0, 12);
+
+    return ALL_QURAN_SURAHS.filter((surah) => {
+      if (String(surah.number) === strippedQuery) return true;
+      const en = normalizeQuranSearchText(surah.nameEn);
+      const enNoAl = en.replace(/^al\s+/, '');
+      const ar = normalizeQuranSearchText(surah.nameAr);
+      const arNoAl = ar.replace(/^ال/, '');
+      const qNoAl = strippedQuery.replace(/^(al\s+|ال)/, '');
+      return (
+        en.includes(strippedQuery) ||
+        enNoAl.includes(strippedQuery) ||
+        ar.includes(strippedQuery) ||
+        (qNoAl.length >= 2 &&
+          (enNoAl.includes(qNoAl) || arNoAl.includes(qNoAl)))
+      );
+    }).slice(0, 15);
+  }, [normalizedSearch]);
+
+  // Filtered Surahs inside the Reciter Page
+  const reciterPageFilteredSurahs = useMemo(() => {
+    const q = normalizeQuranSearchText(reciterPageSurahQuery)
+      .replace(/^(surah|surat|سوره)\s+/i, '')
+      .trim();
+    if (!q) return ALL_QURAN_SURAHS;
+    return ALL_QURAN_SURAHS.filter((surah) => {
+      if (String(surah.number) === q) return true;
+      const en = normalizeQuranSearchText(surah.nameEn);
+      const ar = normalizeQuranSearchText(surah.nameAr);
+      return en.includes(q) || ar.includes(q);
+    });
+  }, [reciterPageSurahQuery]);
+
+  const audioProgressPercent = useMemo(() => {
+    const dur = homePlayerStatus.duration;
+    const cur = homePlayerStatus.currentTime;
+    if (!dur || dur <= 0) return 0;
+    return Math.min(100, Math.max(0, (cur / dur) * 100));
+  }, [homePlayerStatus.currentTime, homePlayerStatus.duration]);
 
   const handleOpenPlaylist = (playlistId: number) => {
     setSelectedPlaylistId(String(playlistId));
     setActiveTab('playlist');
   };
 
-  const handleTogglePlay = (id: string) => {
-    setActivePlayingId((prev) => (prev === id ? '' : id));
+  const handlePlayCatalogSurah = async (
+    reciter: ReciterItem,
+    surah: SurahItem,
+    riwayah: MobileRiwayah
+  ) => {
+    if (!reciterSupportsRiwayah(reciter, riwayah)) return;
+    const audioUrl = buildMobileSurahAudioUrl(reciter, riwayah, surah.number);
+    if (!audioUrl) return;
+
+    const target = resolveMobileReciterMoshaf(reciter, riwayah);
+    const trackKey = `${target.reciterId}-${target.moshafId}-${surah.number}`;
+
+    if (playingRecentKey === trackKey) {
+      try {
+        if (homePlayerStatus.playing) {
+          homePlayer.pause();
+        } else {
+          homePlayer.play();
+        }
+      } catch {
+        // Ignore player error
+      }
+      return;
+    }
+
+    setPlayingRecentKey(trackKey);
+    setActiveAudioTrack({
+      key: trackKey,
+      surahNumber: surah.number,
+      surahNameAr: surah.nameAr,
+      surahNameEn: surah.nameEn,
+      reciterNameAr: reciter.nameAr,
+      reciterNameEn: reciter.nameEn,
+      riwayah: target.riwayah,
+      audioUrl,
+    });
+
+    try {
+      homePlayer.replace({
+        uri: audioUrl,
+        name: `Surah ${surah.nameEn}`,
+      });
+      homePlayer.play();
+      const updated = await recordMobileRecentRecitation(user.id, {
+        surahNumber: surah.number,
+        reciterId: target.reciterId,
+        moshafId: target.moshafId,
+        title: surah.nameEn,
+        reciterName: reciter.nameEn,
+        audioUrl,
+      });
+      setRecentRecitations(updated);
+    } catch {
+      setPlayingRecentKey(null);
+    }
+  };
+
+  const handleToggleActiveMiniPlayer = () => {
+    if (!activeAudioTrack) return;
+    try {
+      if (homePlayerStatus.playing) {
+        homePlayer.pause();
+      } else {
+        homePlayer.play();
+      }
+    } catch {
+      // Ignore transient player error
+    }
+  };
+
+  const handleSelectSearchSurah = async (surah: SurahItem) => {
+    Keyboard.dismiss();
+    setIsSearchFocused(false);
+    setSearchQuery('');
+    setPopupRiwayah(favoriteReciter.defaultRiwayah);
+    setSelectedPopupSurah(surah);
+    const updatedHistory = await recordMobileSearchHistoryItem(user.id, {
+      kind: 'surah',
+      surahNumber: surah.number,
+    });
+    setSearchHistory(updatedHistory);
+  };
+
+  const handleSelectSearchReciter = async (reciter: ReciterItem) => {
+    Keyboard.dismiss();
+    setIsSearchFocused(false);
+    setSearchQuery('');
+    setSelectedPopupSurah(null);
+    setReciterPageSurahQuery('');
+    setReciterPageRiwayah(reciter.defaultRiwayah);
+    setActivePageReciter(reciter);
+    const updatedHistory = await recordMobileSearchHistoryItem(user.id, {
+      kind: 'reciter',
+      reciterId: reciter.id,
+    });
+    setSearchHistory(updatedHistory);
+  };
+
+  const handleRemoveHistoryItem = async (key: string) => {
+    const updated = await removeMobileSearchHistoryItem(user.id, key);
+    setSearchHistory(updated);
+  };
+
+  const handleClearAllSearchHistory = async () => {
+    await clearMobileSearchHistory(user.id);
+    setSearchHistory([]);
+  };
+
+  const handleTogglePlayRecentHome = async (item: MobileRecentRecitation) => {
+    if (playingRecentKey === item.key) {
+      try {
+        if (homePlayerStatus.playing) {
+          homePlayer.pause();
+        } else {
+          homePlayer.play();
+        }
+      } catch {
+        // Ignore player error
+      }
+      return;
+    }
+
+    const surah = findSurahByNumber(item.surahNumber);
+    const reciter = findReciterByMp3Id(item.reciterId);
+    const riwayah = detectMobileTrackRiwayah(item.reciterId, item.moshafId);
+
+    setPlayingRecentKey(item.key);
+    setActiveAudioTrack({
+      key: item.key,
+      surahNumber: item.surahNumber,
+      surahNameAr: surah ? surah.nameAr : item.title,
+      surahNameEn: surah ? surah.nameEn : item.title,
+      reciterNameAr: reciter ? reciter.nameAr : item.reciterName,
+      reciterNameEn: reciter ? reciter.nameEn : item.reciterName,
+      riwayah,
+      audioUrl: item.audioUrl,
+    });
+
+    try {
+      homePlayer.replace({ uri: item.audioUrl, name: item.title });
+      homePlayer.play();
+      const updated = await recordMobileRecentRecitation(user.id, {
+        surahNumber: item.surahNumber,
+        reciterId: item.reciterId,
+        moshafId: item.moshafId,
+        title: item.title,
+        reciterName: item.reciterName,
+        audioUrl: item.audioUrl,
+        playlistId: item.playlistId,
+      });
+      setRecentRecitations(updated);
+    } catch {
+      setPlayingRecentKey(null);
+    }
   };
 
   const isRtl = t.isRtl;
@@ -201,6 +470,12 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           onLogout={onLogout}
           onBackToHome={() => setActiveTab('home')}
           onOpenPlaylist={handleOpenPlaylist}
+          avatarUri={avatarUri}
+          onAvatarChange={setAvatarUri}
+          favoriteReciterId={favoriteReciterId}
+          onFavoriteReciterChange={setFavoriteReciterId}
+          initialOpenGeneralSettings={openSettingsOnProfileMount}
+          onConsumedInitialSettings={() => setOpenSettingsOnProfileMount(false)}
         />
       ) : activeTab === 'community' ? (
         <CommunityScreen
@@ -208,6 +483,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           onToggleLang={onToggleLang}
           user={user}
           onBackToHome={() => setActiveTab('home')}
+          initialSelectedEventId={selectedCommunityEventId}
+          onConsumedInitialEvent={() => setSelectedCommunityEventId(null)}
         />
       ) : activeTab === 'playlist' ? (
         <PlaylistScreen
@@ -217,11 +494,743 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           onBackToHome={() => setActiveTab('home')}
           initialSelectedPlaylistId={selectedPlaylistId}
         />
+      ) : activePageReciter ? (
+        /* ================= FULL RECITER PAGE (Mirrors Web Reciter View) ================= */
+        <View style={styles.reciterPageContainer}>
+          {/* Top Navigation Bar: Back to Home */}
+          <View style={[styles.reciterPageTopBar, isRtl && styles.rtlRow]}>
+            <TouchableOpacity
+              style={[styles.reciterBackBtn, isRtl && styles.rtlRow]}
+              onPress={() => setActivePageReciter(null)}
+              activeOpacity={0.8}
+            >
+              <View style={isRtl ? styles.rtlArrow : undefined}>
+                <ArrowBackIcon size={18} color="#D4AF37" />
+              </View>
+              <Text style={styles.reciterBackBtnText}>
+                {lang === 'ar' ? 'الرئيسية' : 'Back'}
+              </Text>
+            </TouchableOpacity>
+          </View>
+
+          {/* Header Card: Corner Reciter Portrait + Big Name + Origin Under It */}
+          <View style={[styles.reciterHeroHeader, isRtl && styles.rtlRow]}>
+            <View style={styles.reciterHeroPortraitBox}>
+              <MobileReciterPortrait
+                imageUrl={activePageReciter.imageUrl}
+                portraitStyle={activePageReciter.portraitStyle}
+                size={76}
+              />
+            </View>
+            <View
+              style={[
+                styles.reciterHeroTextCol,
+                isRtl ? styles.alignRtl : styles.alignLtr,
+              ]}
+            >
+              <Text style={styles.reciterHeroName} numberOfLines={2}>
+                {lang === 'ar'
+                  ? activePageReciter.nameAr
+                  : activePageReciter.nameEn}
+              </Text>
+              <Text style={styles.reciterHeroOrigin} numberOfLines={1}>
+                {lang === 'ar'
+                  ? activePageReciter.originAr
+                  : activePageReciter.originEn}
+              </Text>
+            </View>
+          </View>
+
+          {/* Riwayah Navigation Bar (Warsh / Hafs) + Quick Surah Filter */}
+          <View style={[styles.reciterControlsBar, isRtl && styles.rtlRow]}>
+            <View style={[styles.riwayahSegmentedNav, isRtl && styles.rtlRow]}>
+              <TouchableOpacity
+                style={[
+                  styles.riwayahTabBtn,
+                  reciterPageRiwayah === 'warsh' && styles.riwayahTabBtnActive,
+                ]}
+                onPress={() => setReciterPageRiwayah('warsh')}
+                activeOpacity={0.85}
+              >
+                <Text
+                  style={[
+                    styles.riwayahTabBtnText,
+                    reciterPageRiwayah === 'warsh' &&
+                      styles.riwayahTabBtnTextActive,
+                    !reciterSupportsRiwayah(activePageReciter, 'warsh') &&
+                      reciterPageRiwayah !== 'warsh' &&
+                      styles.riwayahTabBtnTextMuted,
+                  ]}
+                >
+                  {lang === 'ar' ? 'ورش' : 'Warsh'}
+                </Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[
+                  styles.riwayahTabBtn,
+                  reciterPageRiwayah === 'hafs' && styles.riwayahTabBtnActive,
+                ]}
+                onPress={() => setReciterPageRiwayah('hafs')}
+                activeOpacity={0.85}
+              >
+                <Text
+                  style={[
+                    styles.riwayahTabBtnText,
+                    reciterPageRiwayah === 'hafs' &&
+                      styles.riwayahTabBtnTextActive,
+                    !reciterSupportsRiwayah(activePageReciter, 'hafs') &&
+                      reciterPageRiwayah !== 'hafs' &&
+                      styles.riwayahTabBtnTextMuted,
+                  ]}
+                >
+                  {lang === 'ar' ? 'حفص' : 'Hafs'}
+                </Text>
+              </TouchableOpacity>
+            </View>
+
+            <View
+              style={[
+                styles.reciterSurahFilterBox,
+                isRtl && styles.searchBarRtl,
+              ]}
+            >
+              <TextInput
+                style={[
+                  styles.reciterSurahFilterInput,
+                  isRtl && styles.rtlInput,
+                ]}
+                maxLength={60}
+                value={reciterPageSurahQuery}
+                onChangeText={(txt) =>
+                  setReciterPageSurahQuery(
+                    txt.replace(/[\u0000-\u001F\u007F]/g, '')
+                  )
+                }
+                placeholder={
+                  lang === 'ar' ? 'ابحث عن سورة...' : 'Filter Surahs...'
+                }
+                placeholderTextColor="#6B8E7C"
+              />
+              {reciterPageSurahQuery.length > 0 ? (
+                <TouchableOpacity
+                  onPress={() => setReciterPageSurahQuery('')}
+                  hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                >
+                  <CloseIcon size={14} color="#8A9E96" />
+                </TouchableOpacity>
+              ) : (
+                <SearchIcon size={14} color="#6B8E7C" />
+              )}
+            </View>
+          </View>
+
+          {/* Surahs List or Unavailable Riwayah Notice */}
+          {!reciterSupportsRiwayah(activePageReciter, reciterPageRiwayah) ? (
+            <View style={styles.unavailableRiwayahBox}>
+              <Text style={styles.unavailableRiwayahText}>
+                {lang === 'ar'
+                  ? `تلاوات القارئ ${activePageReciter.nameAr} متوفرة برواية ${
+                      activePageReciter.defaultRiwayah === 'warsh'
+                        ? 'ورش عن نافع'
+                        : 'حفص عن عاصم'
+                    } فقط.`
+                  : `${activePageReciter.nameEn}'s recordings are available in ${
+                      activePageReciter.defaultRiwayah === 'warsh'
+                        ? "Warsh 'an Nafi'"
+                        : "Hafs 'an 'Asim"
+                    } only.`}
+              </Text>
+              <TouchableOpacity
+                style={styles.switchSupportedRiwayahBtn}
+                onPress={() =>
+                  setReciterPageRiwayah(activePageReciter.defaultRiwayah)
+                }
+                activeOpacity={0.85}
+              >
+                <Text style={styles.switchSupportedRiwayahBtnText}>
+                  {lang === 'ar'
+                    ? `التبديل إلى رواية ${
+                        activePageReciter.defaultRiwayah === 'warsh'
+                          ? 'ورش'
+                          : 'حفص'
+                      }`
+                    : `Switch to ${
+                        activePageReciter.defaultRiwayah === 'warsh'
+                          ? 'Warsh'
+                          : 'Hafs'
+                      }`}
+                </Text>
+              </TouchableOpacity>
+            </View>
+          ) : (
+            <FlatList
+              data={reciterPageFilteredSurahs}
+              keyExtractor={(item) => `${reciterPageRiwayah}-${item.number}`}
+              contentContainerStyle={styles.reciterSurahsListContent}
+              showsVerticalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
+              renderItem={({ item: surah }) => {
+                const target = resolveMobileReciterMoshaf(
+                  activePageReciter,
+                  reciterPageRiwayah
+                );
+                const rowKey = `${target.reciterId}-${target.moshafId}-${surah.number}`;
+                const isThisPlaying =
+                  playingRecentKey === rowKey && homePlayerStatus.playing;
+
+                return (
+                  <TouchableOpacity
+                    style={[
+                      styles.reciterSurahRow,
+                      isRtl && styles.rtlRow,
+                      isThisPlaying && styles.reciterSurahRowPlaying,
+                    ]}
+                    onPress={() =>
+                      void handlePlayCatalogSurah(
+                        activePageReciter,
+                        surah,
+                        reciterPageRiwayah
+                      )
+                    }
+                    activeOpacity={0.82}
+                  >
+                    <View
+                      style={[
+                        styles.reciterSurahRowLeft,
+                        isRtl && styles.rtlRow,
+                      ]}
+                    >
+                      <View style={styles.surahNumberSquare}>
+                        <Text style={styles.surahNumberSquareText}>
+                          {surah.number}
+                        </Text>
+                      </View>
+                      <View
+                        style={[
+                          styles.reciterSurahRowTextCol,
+                          isRtl ? styles.alignRtl : styles.alignLtr,
+                        ]}
+                      >
+                        <Text
+                          style={styles.reciterSurahTitleText}
+                          numberOfLines={1}
+                        >
+                          {lang === 'ar'
+                            ? `سورة ${surah.nameAr}`
+                            : `Surah ${surah.nameEn}`}
+                        </Text>
+                        <Text
+                          style={styles.reciterSurahMetaText}
+                          numberOfLines={1}
+                        >
+                          {surah.ayahsCount}{' '}
+                          {lang === 'ar' ? 'آية' : 'Ayahs'} •{' '}
+                          {reciterPageRiwayah === 'warsh'
+                            ? lang === 'ar'
+                              ? 'رواية ورش عن نافع'
+                              : "Warsh 'an Nafi'"
+                            : lang === 'ar'
+                              ? 'رواية حفص عن عاصم'
+                              : "Hafs 'an 'Asim"}
+                        </Text>
+                      </View>
+                    </View>
+
+                    <View
+                      style={[
+                        styles.reciterSurahRowRight,
+                        isRtl && styles.rtlRow,
+                      ]}
+                    >
+                      {lang !== 'ar' && (
+                        <Text style={styles.surahArabicCalligraphy}>
+                          {surah.nameAr}
+                        </Text>
+                      )}
+                      <View
+                        style={[
+                          styles.surahPlayCircle,
+                          isThisPlaying && styles.surahPlayCircleActive,
+                        ]}
+                      >
+                        {isThisPlaying ? (
+                          <PauseIcon size={14} color="#061713" />
+                        ) : (
+                          <PlayIcon size={14} color="#F0CE63" />
+                        )}
+                      </View>
+                    </View>
+                  </TouchableOpacity>
+                );
+              }}
+            />
+          )}
+
+          {/* Active Audio Mini-Player Footer on Reciter Page */}
+          {activeAudioTrack && (
+            <View style={[styles.miniPlayerFooter, isRtl && styles.rtlRow]}>
+              <TouchableOpacity
+                style={styles.miniPlayerPlayBtn}
+                onPress={handleToggleActiveMiniPlayer}
+                activeOpacity={0.85}
+              >
+                {homePlayerStatus.playing ? (
+                  <PauseIcon size={15} color="#061713" />
+                ) : (
+                  <PlayIcon size={15} color="#061713" />
+                )}
+              </TouchableOpacity>
+
+              <View style={styles.miniPlayerInfoCol}>
+                <View
+                  style={[styles.miniPlayerTopRow, isRtl && styles.rtlRow]}
+                >
+                  <Text style={styles.miniPlayerTitleText} numberOfLines={1}>
+                    {lang === 'ar'
+                      ? `سورة ${activeAudioTrack.surahNameAr} — ${activeAudioTrack.reciterNameAr}`
+                      : `Surah ${activeAudioTrack.surahNameEn} — ${activeAudioTrack.reciterNameEn}`}
+                  </Text>
+                  <Text style={styles.miniPlayerRiwayahBadge}>
+                    {activeAudioTrack.riwayah === 'warsh'
+                      ? lang === 'ar'
+                        ? 'ورش'
+                        : 'WARSH'
+                      : lang === 'ar'
+                        ? 'حفص'
+                        : 'HAFS'}
+                  </Text>
+                </View>
+                <View style={styles.miniPlayerProgressTrack}>
+                  <View
+                    style={[
+                      styles.miniPlayerProgressFill,
+                      { width: `${Math.max(audioProgressPercent, 4)}%` },
+                    ]}
+                  />
+                </View>
+              </View>
+            </View>
+          )}
+        </View>
+      ) : isSearchFocused || searchQuery.trim().length > 0 ? (
+        /* ================= FULL-PAGE SEARCH & SEARCH HISTORY VIEW ================= */
+        <View style={styles.fullPageSearchContainer}>
+          <View style={[styles.fullPageSearchHeader, isRtl && styles.rtlRow]}>
+            <TouchableOpacity
+              style={styles.fullPageSearchBackBtn}
+              onPress={() => {
+                setSearchQuery('');
+                setIsSearchFocused(false);
+                Keyboard.dismiss();
+              }}
+              activeOpacity={0.75}
+              hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+            >
+              <View style={isRtl ? styles.rtlArrow : undefined}>
+                <ArrowBackIcon size={20} color="#E6ECE9" />
+              </View>
+            </TouchableOpacity>
+
+            <View
+              style={[
+                styles.searchBarWrapper,
+                styles.searchBarWrapperFullPage,
+                styles.searchBarWrapperFocused,
+                isRtl && styles.searchBarRtl,
+              ]}
+            >
+              <TextInput
+                autoFocus
+                style={[
+                  styles.searchInput,
+                  isRtl && styles.rtlInput,
+                  { fontFamily: FONTS.tajawal },
+                ]}
+                maxLength={100}
+                value={searchQuery}
+                onFocus={() => setIsSearchFocused(true)}
+                onChangeText={(txt) => {
+                  setSearchQuery(txt.replace(/[\u0000-\u001F\u007F]/g, ''));
+                  setIsSearchFocused(true);
+                }}
+                placeholder={
+                  lang === 'ar'
+                    ? 'ابحث عن سورة أو قارئ...'
+                    : 'Search Surahs or Reciters...'
+                }
+                placeholderTextColor="#6B8E7C"
+                returnKeyType="search"
+              />
+              <TouchableOpacity
+                style={styles.searchIconBox}
+                onPress={() => {
+                  if (searchQuery.length > 0) {
+                    setSearchQuery('');
+                  } else {
+                    setIsSearchFocused(false);
+                    Keyboard.dismiss();
+                  }
+                }}
+                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+              >
+                <CloseIcon size={18} color="#8A9E96" />
+              </TouchableOpacity>
+            </View>
+          </View>
+
+          <ScrollView
+            style={styles.fullPageSearchScroll}
+            contentContainerStyle={styles.fullPageSearchContent}
+            showsVerticalScrollIndicator={false}
+            keyboardShouldPersistTaps="handled"
+          >
+            {normalizedSearch.length === 0 ? (
+              /* 1) Empty Query -> Full-Page Search History Space */
+              <View style={styles.searchHistoryBox}>
+                <View
+                  style={[
+                    styles.searchPanelHeaderRow,
+                    isRtl && styles.rtlRow,
+                  ]}
+                >
+                  <View
+                    style={[
+                      styles.searchPanelHeaderLeft,
+                      isRtl && styles.rtlRow,
+                    ]}
+                  >
+                    <ClockIcon size={15} color="#D4AF37" />
+                    <Text style={styles.searchPanelHeaderTitle}>
+                      {lang === 'ar' ? 'سجل البحث' : 'Search History'}
+                    </Text>
+                  </View>
+
+                  {searchHistory.length > 0 && (
+                    <TouchableOpacity
+                      onPress={() => void handleClearAllSearchHistory()}
+                      activeOpacity={0.75}
+                    >
+                      <Text style={styles.searchHistoryClearText}>
+                        {lang === 'ar' ? 'مسح الكل' : 'Clear'}
+                      </Text>
+                    </TouchableOpacity>
+                  )}
+                </View>
+
+                {searchHistory.length === 0 ? (
+                  <View style={styles.searchHistoryEmptySpace}>
+                    <ClockIcon size={28} color="#6B8E7C" />
+                    <Text style={styles.searchHistoryEmptyHint}>
+                      {lang === 'ar'
+                        ? 'لا يوجد سجل بحث بعد — ابحث عن سورة أو قارئ'
+                        : 'No search history yet — search for a Surah or Reciter'}
+                    </Text>
+                  </View>
+                ) : (
+                  <View style={styles.searchResultsList}>
+                    {searchHistory.map((hist) => {
+                      if (hist.kind === 'reciter' && hist.reciterId) {
+                        const rec = findReciterById(hist.reciterId);
+                        if (!rec) return null;
+                        return (
+                          <View
+                            key={hist.key}
+                            style={[
+                              styles.searchResultRow,
+                              isRtl && styles.rtlRow,
+                            ]}
+                          >
+                            <TouchableOpacity
+                              style={[
+                                styles.searchResultMainTap,
+                                isRtl && styles.rtlRow,
+                              ]}
+                              onPress={() =>
+                                void handleSelectSearchReciter(rec)
+                              }
+                              activeOpacity={0.78}
+                            >
+                              <View style={styles.searchResultAvatarThumb}>
+                                <MobileReciterPortrait
+                                  imageUrl={rec.imageUrl}
+                                  portraitStyle={rec.portraitStyle}
+                                  size={38}
+                                />
+                              </View>
+                              <View
+                                style={[
+                                  styles.searchResultTextCol,
+                                  isRtl ? styles.alignRtl : styles.alignLtr,
+                                ]}
+                              >
+                                <Text
+                                  style={styles.searchResultPrimaryText}
+                                  numberOfLines={1}
+                                >
+                                  {lang === 'ar' ? rec.nameAr : rec.nameEn}
+                                </Text>
+                                <Text
+                                  style={styles.searchResultSecondaryText}
+                                  numberOfLines={1}
+                                >
+                                  {lang === 'ar'
+                                    ? `قارئ • ${rec.originAr}`
+                                    : `Reciter • ${rec.originEn}`}
+                                </Text>
+                              </View>
+                            </TouchableOpacity>
+
+                            <TouchableOpacity
+                              style={styles.historyRemoveItemBtn}
+                              onPress={() =>
+                                void handleRemoveHistoryItem(hist.key)
+                              }
+                              hitSlop={{
+                                top: 8,
+                                bottom: 8,
+                                left: 8,
+                                right: 8,
+                              }}
+                            >
+                              <CloseIcon size={15} color="#6B8E7C" />
+                            </TouchableOpacity>
+                          </View>
+                        );
+                      }
+
+                      if (hist.kind === 'surah' && hist.surahNumber) {
+                        const surah = findSurahByNumber(hist.surahNumber);
+                        if (!surah) return null;
+                        return (
+                          <View
+                            key={hist.key}
+                            style={[
+                              styles.searchResultRow,
+                              isRtl && styles.rtlRow,
+                            ]}
+                          >
+                            <TouchableOpacity
+                              style={[
+                                styles.searchResultMainTap,
+                                isRtl && styles.rtlRow,
+                              ]}
+                              onPress={() =>
+                                void handleSelectSearchSurah(surah)
+                              }
+                              activeOpacity={0.78}
+                            >
+                              <View style={styles.searchSurahNumberBadge}>
+                                <Text
+                                  style={styles.searchSurahNumberBadgeText}
+                                >
+                                  {surah.number}
+                                </Text>
+                              </View>
+                              <View
+                                style={[
+                                  styles.searchResultTextCol,
+                                  isRtl ? styles.alignRtl : styles.alignLtr,
+                                ]}
+                              >
+                                <Text
+                                  style={styles.searchResultPrimaryText}
+                                  numberOfLines={1}
+                                >
+                                  {lang === 'ar'
+                                    ? `سورة ${surah.nameAr}`
+                                    : `Surah ${surah.nameEn}`}
+                                </Text>
+                                <Text
+                                  style={styles.searchResultSecondaryText}
+                                  numberOfLines={1}
+                                >
+                                  {lang === 'ar'
+                                    ? `سورة • ${surah.ayahsCount} آية`
+                                    : `Surah • ${surah.ayahsCount} Ayahs`}
+                                </Text>
+                              </View>
+                            </TouchableOpacity>
+
+                            <TouchableOpacity
+                              style={styles.historyRemoveItemBtn}
+                              onPress={() =>
+                                void handleRemoveHistoryItem(hist.key)
+                              }
+                              hitSlop={{
+                                top: 8,
+                                bottom: 8,
+                                left: 8,
+                                right: 8,
+                              }}
+                            >
+                              <CloseIcon size={15} color="#6B8E7C" />
+                            </TouchableOpacity>
+                          </View>
+                        );
+                      }
+
+                      return null;
+                    })}
+                  </View>
+                )}
+              </View>
+            ) : matchedReciters.length === 0 &&
+              matchedSurahs.length === 0 ? (
+              /* 2) No Matches */
+              <View style={styles.searchNoMatchesBox}>
+                <Text style={styles.searchHistoryEmptyHint}>
+                  {lang === 'ar'
+                    ? 'لا توجد سور أو قراء مطابقون لبحثك'
+                    : 'No matching Surahs or Reciters found'}
+                </Text>
+              </View>
+            ) : (
+              /* 3) Live Filtered Results: Reciters & Surahs */
+              <View style={styles.searchResultsList}>
+                {matchedReciters.length > 0 && (
+                  <View style={styles.searchGroupBlock}>
+                    <Text
+                      style={[
+                        styles.searchGroupLabel,
+                        isRtl ? styles.alignRtlText : styles.alignLtrText,
+                      ]}
+                    >
+                      {lang === 'ar' ? 'القراء' : 'Reciters'}
+                    </Text>
+                    {matchedReciters.map((rec) => (
+                      <TouchableOpacity
+                        key={rec.id}
+                        style={[
+                          styles.searchResultRow,
+                          isRtl && styles.rtlRow,
+                        ]}
+                        onPress={() => void handleSelectSearchReciter(rec)}
+                        activeOpacity={0.78}
+                      >
+                        <View
+                          style={[
+                            styles.searchResultMainTap,
+                            isRtl && styles.rtlRow,
+                          ]}
+                        >
+                          <View style={styles.searchResultAvatarThumb}>
+                            <MobileReciterPortrait
+                              imageUrl={rec.imageUrl}
+                              portraitStyle={rec.portraitStyle}
+                              size={38}
+                            />
+                          </View>
+                          <View
+                            style={[
+                              styles.searchResultTextCol,
+                              isRtl ? styles.alignRtl : styles.alignLtr,
+                            ]}
+                          >
+                            <Text
+                              style={styles.searchResultPrimaryText}
+                              numberOfLines={1}
+                            >
+                              {lang === 'ar' ? rec.nameAr : rec.nameEn}
+                            </Text>
+                            <Text
+                              style={styles.searchResultSecondaryText}
+                              numberOfLines={1}
+                            >
+                              {lang === 'ar' ? rec.originAr : rec.originEn}
+                            </Text>
+                          </View>
+                        </View>
+                        <View
+                          style={isRtl ? styles.rtlArrow : undefined}
+                        >
+                          <ChevronRightIcon size={15} color="#D4AF37" />
+                        </View>
+                      </TouchableOpacity>
+                    ))}
+                  </View>
+                )}
+
+                {matchedSurahs.length > 0 && (
+                  <View style={styles.searchGroupBlock}>
+                    <Text
+                      style={[
+                        styles.searchGroupLabel,
+                        isRtl ? styles.alignRtlText : styles.alignLtrText,
+                      ]}
+                    >
+                      {lang === 'ar' ? 'السور' : 'Surahs'}
+                    </Text>
+                    {matchedSurahs.map((surah) => (
+                      <TouchableOpacity
+                        key={surah.number}
+                        style={[
+                          styles.searchResultRow,
+                          isRtl && styles.rtlRow,
+                        ]}
+                        onPress={() => void handleSelectSearchSurah(surah)}
+                        activeOpacity={0.78}
+                      >
+                        <View
+                          style={[
+                            styles.searchResultMainTap,
+                            isRtl && styles.rtlRow,
+                          ]}
+                        >
+                          <View style={styles.searchSurahNumberBadge}>
+                            <Text style={styles.searchSurahNumberBadgeText}>
+                              {surah.number}
+                            </Text>
+                          </View>
+                          <View
+                            style={[
+                              styles.searchResultTextCol,
+                              isRtl ? styles.alignRtl : styles.alignLtr,
+                            ]}
+                          >
+                            <Text
+                              style={styles.searchResultPrimaryText}
+                              numberOfLines={1}
+                            >
+                              {lang === 'ar'
+                                ? `سورة ${surah.nameAr}`
+                                : `${surah.number}. Surah ${surah.nameEn}`}
+                            </Text>
+                            <Text
+                              style={styles.searchResultSecondaryText}
+                              numberOfLines={1}
+                            >
+                              {surah.ayahsCount}{' '}
+                              {lang === 'ar' ? 'آية' : 'Ayahs'} •{' '}
+                              {surah.revelationType === 'meccan'
+                                ? lang === 'ar'
+                                  ? 'مكية'
+                                  : 'Meccan'
+                                : lang === 'ar'
+                                  ? 'مدنية'
+                                  : 'Medinan'}
+                            </Text>
+                          </View>
+                        </View>
+                        {lang !== 'ar' && (
+                          <Text style={styles.searchSurahArTag}>
+                            {surah.nameAr}
+                          </Text>
+                        )}
+                      </TouchableOpacity>
+                    ))}
+                  </View>
+                )}
+              </View>
+            )}
+          </ScrollView>
+        </View>
       ) : (
         /* Scrollable Main Content */
         <ScrollView
           contentContainerStyle={styles.scrollContent}
           showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
         >
           {/* Top Header: Greeting with User Avatar & Actions */}
           <View style={[styles.topGreetingRow, isRtl && styles.rtlRow]}>
@@ -233,7 +1242,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             >
               <View style={styles.homeAvatarRing}>
                 <Image
-                  source={MUSLIM_AVATAR}
+                  source={avatarUri ? { uri: avatarUri } : MUSLIM_AVATAR}
                   style={styles.homeAvatarImage}
                   resizeMode="cover"
                 />
@@ -343,112 +1352,153 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             </View>
           </View>
 
-          {/* Top: Sleek, Pill-Shaped Search Bar */}
-          <View style={[styles.searchBarWrapper, isRtl && styles.searchBarRtl]}>
-            <TextInput
+          {/* Top: Sleek Search Bar (tapping opens full-page search history) */}
+          <View style={styles.searchSectionContainer}>
+            <TouchableOpacity
               style={[
-                styles.searchInput,
-                isRtl && styles.rtlInput,
-                { fontFamily: FONTS.tajawal },
+                styles.searchBarWrapper,
+                isRtl && styles.searchBarRtl,
               ]}
-              value={searchQuery}
-              onChangeText={setSearchQuery}
-              placeholder={t.searchPlaceholder}
-              placeholderTextColor="#6B8E7C"
-              returnKeyType="search"
-            />
-            <View style={styles.searchIconBox}>
-              <SearchIcon size={20} color="#6B8E7C" />
-            </View>
-          </View>
-
-          {/* ================= 1. RECENT RECITATIONS (التلاوات الأخيرة) CAROUSEL ================= */}
-          <View style={styles.recentSection}>
-            {/* Section Header: Title & "رؤية الكل >" */}
-            <View style={[styles.recentSectionHeader, isRtl && styles.rtlHeader]}>
+              onPress={() => setIsSearchFocused(true)}
+              activeOpacity={0.88}
+            >
               <Text
                 style={[
-                  styles.recentSectionTitle,
+                  styles.searchBarTriggerPlaceholder,
+                  isRtl && styles.rtlInput,
                   { fontFamily: FONTS.tajawal },
                 ]}
+                numberOfLines={1}
               >
-                {t.recentRecitationsTitle}
+                {lang === 'ar'
+                  ? 'ابحث عن سورة أو قارئ...'
+                  : 'Search Surahs or Reciters...'}
               </Text>
+              <View style={styles.searchIconBox}>
+                <SearchIcon size={20} color="#6B8E7C" />
+              </View>
+            </TouchableOpacity>
+          </View>
 
-              <TouchableOpacity
-                onPress={() => {
-                  setSelectedPlaylistId('');
-                  setActiveTab('playlist');
-                }}
-                activeOpacity={0.7}
-                style={styles.exploreButtonUp}
+          {/* ================= 1. RECENT RECITATIONS (Only shown once user has played Surahs) ================= */}
+          {recentRecitations.length > 0 && (
+            <View style={styles.recentSection}>
+              {/* Section Header: Title & "See All >" */}
+              <View
+                style={[styles.recentSectionHeader, isRtl && styles.rtlHeader]}
               >
-                <Text style={styles.exploreButtonText}>{t.seeAllBtn}</Text>
-                <View style={[styles.arrowSmall, isRtl && styles.rtlArrow]}>
-                  <ChevronRightIcon size={13} color="#D4AF37" />
-                </View>
-              </TouchableOpacity>
-            </View>
+                <Text
+                  style={[
+                    styles.recentSectionTitle,
+                    { fontFamily: FONTS.tajawal },
+                  ]}
+                >
+                  {t.recentRecitationsTitle}
+                </Text>
 
-            {/* Horizontal Swiping Carousel of Borderless Cards */}
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.recentCarouselScroll}
-            >
-              {RECENT_RECITATIONS.map((item) => {
-                const isPlaying = activePlayingId === item.id;
-                return (
-                  <View key={item.id} style={styles.recentCard}>
-                    {/* Top Surah Pill - Holy Quran surah title uses Amiri */}
-                    <View style={styles.surahBadgePill}>
-                      <Text
-                        style={[
-                          styles.surahBadgeText,
-                          { fontFamily: lang === 'ar' ? FONTS.amiri : FONTS.tajawal },
-                        ]}
-                      >
-                        {lang === 'ar' ? item.surahPillAr : item.surahPillEn}
+                <TouchableOpacity
+                  onPress={() => setActiveTab('profile')}
+                  activeOpacity={0.7}
+                  style={styles.exploreButtonUp}
+                >
+                  <Text style={styles.exploreButtonText}>{t.seeAllBtn}</Text>
+                  <View style={[styles.arrowSmall, isRtl && styles.rtlArrow]}>
+                    <ChevronRightIcon size={13} color="#D4AF37" />
+                  </View>
+                </TouchableOpacity>
+              </View>
+
+              {/* Horizontal Swiping Carousel of Real Listened Recitations */}
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.recentCarouselScroll}
+              >
+                {recentRecitations.map((item) => {
+                  const isPlaying =
+                    playingRecentKey === item.key && homePlayerStatus.playing;
+                  const surah = findSurahByNumber(item.surahNumber);
+                  const reciter = findReciterByMp3Id(item.reciterId);
+                  const riwayah = detectMobileTrackRiwayah(
+                    item.reciterId,
+                    item.moshafId
+                  );
+
+                  const surahPillLabel = surah
+                    ? lang === 'ar'
+                      ? `سورة ${surah.nameAr}`
+                      : `Surah ${surah.nameEn}`
+                    : item.title;
+
+                  const qariLabel = reciter
+                    ? lang === 'ar'
+                      ? reciter.nameAr
+                      : reciter.nameEn
+                    : item.reciterName;
+
+                  const riwayahLabel =
+                    riwayah === 'warsh'
+                      ? lang === 'ar'
+                        ? 'رواية ورش عن نافع'
+                        : "Warsh 'an Nafi'"
+                      : lang === 'ar'
+                        ? 'رواية حفص عن عاصم'
+                        : "Hafs 'an 'Asim";
+
+                  return (
+                    <View key={item.key} style={styles.recentCard}>
+                      <View style={styles.surahBadgePill}>
+                        <Text
+                          style={[
+                            styles.surahBadgeText,
+                            {
+                              fontFamily:
+                                lang === 'ar' ? FONTS.amiri : FONTS.tajawal,
+                            },
+                          ]}
+                          numberOfLines={1}
+                        >
+                          {surahPillLabel}
+                        </Text>
+                      </View>
+
+                      <Text style={styles.primaryQariText} numberOfLines={1}>
+                        {qariLabel}
                       </Text>
-                    </View>
 
-                    {/* Primary Reciter */}
-                    <Text style={styles.primaryQariText} numberOfLines={1}>
-                      {lang === 'ar' ? item.primaryQariAr : item.primaryQariEn}
-                    </Text>
+                      <Text style={styles.secondaryQariText} numberOfLines={1}>
+                        {riwayahLabel}
+                      </Text>
 
-                    {/* Secondary Reciter / Annotation */}
-                    <Text style={styles.secondaryQariText} numberOfLines={1}>
-                      {lang === 'ar' ? item.secondaryQariAr : item.secondaryQariEn}
-                    </Text>
+                      <View style={styles.recentCardFooter}>
+                        <TouchableOpacity
+                          style={[
+                            styles.goldPlayButton,
+                            isPlaying && styles.goldPlayButtonActive,
+                          ]}
+                          onPress={() => void handleTogglePlayRecentHome(item)}
+                          activeOpacity={0.85}
+                        >
+                          {isPlaying ? (
+                            <PauseIcon size={14} color="#0A221C" />
+                          ) : (
+                            <PlayIcon size={14} color="#0A221C" />
+                          )}
+                        </TouchableOpacity>
 
-                    {/* Bottom Footer: Gold Play Button on Left & Clock Duration on Right */}
-                    <View style={styles.recentCardFooter}>
-                      <TouchableOpacity
-                        style={[
-                          styles.goldPlayButton,
-                          isPlaying && styles.goldPlayButtonActive,
-                        ]}
-                        onPress={() => handleTogglePlay(item.id)}
-                        activeOpacity={0.85}
-                      >
-                        {isPlaying ? (
-                          <PauseIcon size={14} color="#0A221C" />
-                        ) : (
-                          <PlayIcon size={14} color="#0A221C" />
-                        )}
-                      </TouchableOpacity>
-
-                      <View style={styles.durationClockBox}>
-                        <ClockIcon size={13} color="#6B8E7C" />
-                        <Text style={styles.durationClockText}>{item.duration}</Text>
+                        <View style={styles.durationClockBox}>
+                          <ClockIcon size={13} color="#6B8E7C" />
+                          <Text style={styles.durationClockText}>
+                            {formatHomePlayedAgo(item.playedAt, lang)}
+                          </Text>
+                        </View>
                       </View>
                     </View>
-                  </View>
-                );
-              })}
-            </ScrollView>
-          </View>
+                  );
+                })}
+              </ScrollView>
+            </View>
+          )}
 
           {/* ================= 2. ACTIVE STUDY ROOMS (حلقات التدارس النشطة) ================= */}
           <View style={styles.sectionBlock}>
@@ -475,55 +1525,121 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               </TouchableOpacity>
             </View>
 
-            {/* 3 SEPARATE INDIVIDUAL RECTANGULAR CARDS (Matching the Screenshot Exactly) */}
+            {/* Live Study Circles from `/trackvote` */}
             <View style={styles.studyRoomsStack}>
-              {SAMPLE_COMMUNITIES.map((community) => (
+              {homeVoteEvents.length === 0 ? (
                 <TouchableOpacity
-                  key={community.id}
                   style={[
                     styles.individualStudyCard,
                     isRtl && styles.rtlRow,
                   ]}
-                  onPress={() => setActiveTab('community')}
-                  activeOpacity={0.6}
+                  onPress={() => {
+                    setSelectedCommunityEventId(null);
+                    setActiveTab('community');
+                  }}
+                  activeOpacity={0.65}
                 >
-                    {/* Community / People Icon */}
-                    <View style={styles.studyCardIconBox}>
-                      <CommunityIcon size={22} color="#6B8E7C" />
-                    </View>
-
-                    {/* Center Text Details */}
-                    <View
+                  <View style={styles.studyCardIconBox}>
+                    <CommunityIcon size={22} color="#D4AF37" />
+                  </View>
+                  <View
+                    style={[
+                      styles.studyCardTextBox,
+                      isRtl ? styles.alignRtl : styles.alignLtr,
+                    ]}
+                  >
+                    <Text
                       style={[
-                        styles.studyCardTextBox,
-                        isRtl ? styles.alignRtl : styles.alignLtr,
+                        styles.studyCardTitle,
+                        { fontFamily: FONTS.tajawal },
                       ]}
+                      numberOfLines={1}
                     >
-                      <Text
-                        style={[
-                          styles.studyCardTitle,
-                          { fontFamily: FONTS.tajawal },
-                        ]}
-                        numberOfLines={1}
-                      >
-                        {lang === 'ar' ? community.nameAr : community.nameEn}
-                      </Text>
-                      <Text style={styles.studyCardSubtitle} numberOfLines={1}>
-                        {lang === 'ar'
-                          ? `${community.hostAr} • ${community.surahAr}`
-                          : `${community.hostEn} • ${community.surahEn}`}
-                      </Text>
-                    </View>
+                      {lang === 'ar'
+                        ? 'أنشئ أول حلقة استماع وتصويت'
+                        : 'Start the first live study circle'}
+                    </Text>
+                    <Text style={styles.studyCardSubtitle} numberOfLines={1}>
+                      {lang === 'ar'
+                        ? 'اقترح السور وصوّت عليها مباشرة مع أصدقائك'
+                        : 'Suggest Surahs and vote live with companions'}
+                    </Text>
+                  </View>
+                  <View style={styles.folderMetaBadge}>
+                    <Text style={styles.folderMetaBadgeText}>
+                      {lang === 'ar' ? 'جديد +' : 'New +'}
+                    </Text>
+                  </View>
+                </TouchableOpacity>
+              ) : (
+                homeVoteEvents.map((ev) => {
+                  const activeTrack = ev.now_playing || ev.next_track;
+                  const resolved = activeTrack
+                    ? resolveMobileTrackRef(
+                        activeTrack.reciter_id,
+                        activeTrack.moshaf_id,
+                        activeTrack.surah_number
+                      )
+                    : null;
+                  const subtitle = resolved
+                    ? lang === 'ar'
+                      ? `${resolved.surahLabelAr} • ${resolved.reciterLabelAr}`
+                      : `${resolved.surahLabelEn} • ${resolved.reciterLabelEn}`
+                    : ev.visibility === 'private'
+                      ? lang === 'ar'
+                        ? 'حلقة خاصة'
+                        : 'Private circle'
+                      : lang === 'ar'
+                        ? 'حلقة عامة • مفتوحة للاقتراح'
+                        : 'Public circle • Open for suggestions';
 
-                    {/* Live Listeners Badge (● 184) */}
-                    <View style={styles.liveListenersBadge}>
-                      <View style={styles.liveGreenDot} />
-                      <Text style={styles.liveListenersText}>
-                        {community.listeners}
-                      </Text>
-                    </View>
-                  </TouchableOpacity>
-                ))}
+                  return (
+                    <TouchableOpacity
+                      key={ev.id}
+                      style={[
+                        styles.individualStudyCard,
+                        isRtl && styles.rtlRow,
+                      ]}
+                      onPress={() => {
+                        setSelectedCommunityEventId(ev.id);
+                        setActiveTab('community');
+                      }}
+                      activeOpacity={0.65}
+                    >
+                      <View style={styles.studyCardIconBox}>
+                        <CommunityIcon size={22} color="#6B8E7C" />
+                      </View>
+
+                      <View
+                        style={[
+                          styles.studyCardTextBox,
+                          isRtl ? styles.alignRtl : styles.alignLtr,
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.studyCardTitle,
+                            { fontFamily: FONTS.tajawal },
+                          ]}
+                          numberOfLines={1}
+                        >
+                          {ev.name}
+                        </Text>
+                        <Text style={styles.studyCardSubtitle} numberOfLines={1}>
+                          {subtitle}
+                        </Text>
+                      </View>
+
+                      <View style={styles.liveListenersBadge}>
+                        <View style={styles.liveGreenDot} />
+                        <Text style={styles.liveListenersText}>
+                          {ev.member_count}
+                        </Text>
+                      </View>
+                    </TouchableOpacity>
+                  );
+                })
+              )}
             </View>
           </View>
 
@@ -669,12 +1785,382 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         </ScrollView>
       )}
 
+      {/* ================= FAVORITE RECITER POPUP WHEN SELECTING A SURAH (Like Web Popup) ================= */}
+      <Modal
+        visible={selectedPopupSurah !== null}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setSelectedPopupSurah(null)}
+      >
+        <TouchableOpacity
+          style={styles.surahPopupBackdrop}
+          activeOpacity={1}
+          onPress={() => setSelectedPopupSurah(null)}
+        >
+          <TouchableOpacity
+            style={styles.surahPopupCard}
+            activeOpacity={1}
+            onPress={(e) => e.stopPropagation()}
+          >
+            {selectedPopupSurah && (
+              <>
+                {/* Top Header Division: Favorite Reciter Portrait + Name + Origin */}
+                <View
+                  style={[styles.surahPopupHeader, isRtl && styles.rtlRow]}
+                >
+                  <View
+                    style={[
+                      styles.surahPopupReciterInfo,
+                      isRtl && styles.rtlRow,
+                    ]}
+                  >
+                    <View style={styles.surahPopupPortraitWrap}>
+                      <MobileReciterPortrait
+                        imageUrl={favoriteReciter.imageUrl}
+                        portraitStyle={favoriteReciter.portraitStyle}
+                        size={68}
+                      />
+                    </View>
+                    <View
+                      style={[
+                        styles.surahPopupReciterTextCol,
+                        isRtl ? styles.alignRtl : styles.alignLtr,
+                      ]}
+                    >
+                      <View
+                        style={[
+                          styles.favReciterTagRow,
+                          isRtl && styles.rtlRow,
+                        ]}
+                      >
+                        <Text style={styles.favReciterBadgeText}>
+                          {lang === 'ar'
+                            ? 'القارئ المفضل'
+                            : 'FAVORITE RECITER'}
+                        </Text>
+                        <TouchableOpacity
+                          onPress={() => {
+                            setSelectedPopupSurah(null);
+                            setOpenSettingsOnProfileMount(true);
+                            setActiveTab('profile');
+                          }}
+                          activeOpacity={0.75}
+                        >
+                          <Text style={styles.favReciterChangeLink}>
+                            {lang === 'ar' ? 'تغيير' : 'Change'}
+                          </Text>
+                        </TouchableOpacity>
+                      </View>
+                      <Text
+                        style={styles.surahPopupReciterName}
+                        numberOfLines={2}
+                      >
+                        {lang === 'ar'
+                          ? favoriteReciter.nameAr
+                          : favoriteReciter.nameEn}
+                      </Text>
+                      <Text
+                        style={styles.surahPopupReciterOrigin}
+                        numberOfLines={1}
+                      >
+                        {lang === 'ar'
+                          ? favoriteReciter.originAr
+                          : favoriteReciter.originEn}
+                      </Text>
+                    </View>
+                  </View>
+
+                  <TouchableOpacity
+                    style={styles.surahPopupCloseBtn}
+                    onPress={() => setSelectedPopupSurah(null)}
+                    activeOpacity={0.75}
+                  >
+                    <CloseIcon size={18} color="#FFFFFF" />
+                  </TouchableOpacity>
+                </View>
+
+                {/* Riwayah Bar (Warsh / Hafs) */}
+                <View
+                  style={[
+                    styles.surahPopupRiwayahBar,
+                    isRtl && styles.rtlRow,
+                  ]}
+                >
+                  <View
+                    style={[styles.riwayahSegmentedNav, isRtl && styles.rtlRow]}
+                  >
+                    <TouchableOpacity
+                      style={[
+                        styles.riwayahTabBtn,
+                        popupRiwayah === 'warsh' && styles.riwayahTabBtnActive,
+                      ]}
+                      onPress={() => setPopupRiwayah('warsh')}
+                      activeOpacity={0.85}
+                    >
+                      <Text
+                        style={[
+                          styles.riwayahTabBtnText,
+                          popupRiwayah === 'warsh' &&
+                            styles.riwayahTabBtnTextActive,
+                          !reciterSupportsRiwayah(favoriteReciter, 'warsh') &&
+                            popupRiwayah !== 'warsh' &&
+                            styles.riwayahTabBtnTextMuted,
+                        ]}
+                      >
+                        {lang === 'ar' ? 'ورش' : 'Warsh'}
+                      </Text>
+                    </TouchableOpacity>
+
+                    <TouchableOpacity
+                      style={[
+                        styles.riwayahTabBtn,
+                        popupRiwayah === 'hafs' && styles.riwayahTabBtnActive,
+                      ]}
+                      onPress={() => setPopupRiwayah('hafs')}
+                      activeOpacity={0.85}
+                    >
+                      <Text
+                        style={[
+                          styles.riwayahTabBtnText,
+                          popupRiwayah === 'hafs' &&
+                            styles.riwayahTabBtnTextActive,
+                          !reciterSupportsRiwayah(favoriteReciter, 'hafs') &&
+                            popupRiwayah !== 'hafs' &&
+                            styles.riwayahTabBtnTextMuted,
+                        ]}
+                      >
+                        {lang === 'ar' ? 'حفص' : 'Hafs'}
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
+                </View>
+
+                {/* Selected Surah Body inside Popup */}
+                <View style={styles.surahPopupBody}>
+                  {!reciterSupportsRiwayah(favoriteReciter, popupRiwayah) ? (
+                    <View style={styles.popupUnavailableBox}>
+                      <Text style={styles.unavailableRiwayahText}>
+                        {lang === 'ar'
+                          ? `تلاوات ${favoriteReciter.nameAr} متوفرة برواية ${
+                              favoriteReciter.defaultRiwayah === 'warsh'
+                                ? 'ورش عن نافع'
+                                : 'حفص عن عاصم'
+                            } فقط.`
+                          : `${favoriteReciter.nameEn}'s recordings are available in ${
+                              favoriteReciter.defaultRiwayah === 'warsh'
+                                ? "Warsh 'an Nafi'"
+                                : "Hafs 'an 'Asim"
+                            } only.`}
+                      </Text>
+                      <TouchableOpacity
+                        style={styles.switchSupportedRiwayahBtn}
+                        onPress={() =>
+                          setPopupRiwayah(favoriteReciter.defaultRiwayah)
+                        }
+                        activeOpacity={0.85}
+                      >
+                        <Text style={styles.switchSupportedRiwayahBtnText}>
+                          {lang === 'ar'
+                            ? `الاستماع برواية ${
+                                favoriteReciter.defaultRiwayah === 'warsh'
+                                  ? 'ورش'
+                                  : 'حفص'
+                              }`
+                            : `Listen in ${
+                                favoriteReciter.defaultRiwayah === 'warsh'
+                                  ? 'Warsh'
+                                  : 'Hafs'
+                              }`}
+                        </Text>
+                      </TouchableOpacity>
+                    </View>
+                  ) : (
+                    (() => {
+                      const target = resolveMobileReciterMoshaf(
+                        favoriteReciter,
+                        popupRiwayah
+                      );
+                      const popupTrackKey = `${target.reciterId}-${target.moshafId}-${selectedPopupSurah.number}`;
+                      const isPopupPlaying =
+                        playingRecentKey === popupTrackKey &&
+                        homePlayerStatus.playing;
+
+                      return (
+                        <TouchableOpacity
+                          style={[
+                            styles.reciterSurahRow,
+                            isRtl && styles.rtlRow,
+                            isPopupPlaying && styles.reciterSurahRowPlaying,
+                          ]}
+                          onPress={() =>
+                            void handlePlayCatalogSurah(
+                              favoriteReciter,
+                              selectedPopupSurah,
+                              popupRiwayah
+                            )
+                          }
+                          activeOpacity={0.85}
+                        >
+                          <View
+                            style={[
+                              styles.reciterSurahRowLeft,
+                              isRtl && styles.rtlRow,
+                            ]}
+                          >
+                            <View style={styles.surahNumberSquare}>
+                              <Text style={styles.surahNumberSquareText}>
+                                {selectedPopupSurah.number}
+                              </Text>
+                            </View>
+                            <View
+                              style={[
+                                styles.reciterSurahRowTextCol,
+                                isRtl ? styles.alignRtl : styles.alignLtr,
+                              ]}
+                            >
+                              <Text
+                                style={styles.reciterSurahTitleText}
+                                numberOfLines={1}
+                              >
+                                {lang === 'ar'
+                                  ? `سورة ${selectedPopupSurah.nameAr}`
+                                  : `Surah ${selectedPopupSurah.nameEn}`}
+                              </Text>
+                              <Text
+                                style={styles.reciterSurahMetaText}
+                                numberOfLines={1}
+                              >
+                                {selectedPopupSurah.ayahsCount}{' '}
+                                {lang === 'ar' ? 'آية' : 'Ayahs'} •{' '}
+                                {popupRiwayah === 'warsh'
+                                  ? lang === 'ar'
+                                    ? 'رواية ورش عن نافع'
+                                    : "Warsh 'an Nafi'"
+                                  : lang === 'ar'
+                                    ? 'رواية حفص عن عاصم'
+                                    : "Hafs 'an 'Asim"}
+                              </Text>
+                            </View>
+                          </View>
+
+                          <View
+                            style={[
+                              styles.reciterSurahRowRight,
+                              isRtl && styles.rtlRow,
+                            ]}
+                          >
+                            {lang !== 'ar' && (
+                              <Text style={styles.surahArabicCalligraphy}>
+                                {selectedPopupSurah.nameAr}
+                              </Text>
+                            )}
+                            <View
+                              style={[
+                                styles.surahPlayCircle,
+                                isPopupPlaying && styles.surahPlayCircleActive,
+                              ]}
+                            >
+                              {isPopupPlaying ? (
+                                <PauseIcon size={14} color="#061713" />
+                              ) : (
+                                <PlayIcon size={14} color="#F0CE63" />
+                              )}
+                            </View>
+                          </View>
+                        </TouchableOpacity>
+                      );
+                    })()
+                  )}
+
+                  {/* Quick Link to Open Full Reciter Page for Favorite Reciter */}
+                  <TouchableOpacity
+                    style={[styles.openFullReciterLink, isRtl && styles.rtlRow]}
+                    onPress={() => {
+                      const rec = favoriteReciter;
+                      setSelectedPopupSurah(null);
+                      setReciterPageSurahQuery('');
+                      setReciterPageRiwayah(rec.defaultRiwayah);
+                      setActivePageReciter(rec);
+                    }}
+                    activeOpacity={0.8}
+                  >
+                    <QuranBookIcon size={15} color="#D4AF37" />
+                    <Text style={styles.openFullReciterLinkText}>
+                      {lang === 'ar'
+                        ? `عرض جميع السور بصوت ${favoriteReciter.nameAr}`
+                        : `Browse all 114 Surahs by ${favoriteReciter.nameEn}`}
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+
+                {/* Active Audio Mini-Player Footer Inside Popup */}
+                {activeAudioTrack && (
+                  <View
+                    style={[styles.popupMiniPlayerFooter, isRtl && styles.rtlRow]}
+                  >
+                    <TouchableOpacity
+                      style={styles.miniPlayerPlayBtn}
+                      onPress={handleToggleActiveMiniPlayer}
+                      activeOpacity={0.85}
+                    >
+                      {homePlayerStatus.playing ? (
+                        <PauseIcon size={15} color="#061713" />
+                      ) : (
+                        <PlayIcon size={15} color="#061713" />
+                      )}
+                    </TouchableOpacity>
+
+                    <View style={styles.miniPlayerInfoCol}>
+                      <View
+                        style={[
+                          styles.miniPlayerTopRow,
+                          isRtl && styles.rtlRow,
+                        ]}
+                      >
+                        <Text
+                          style={styles.miniPlayerTitleText}
+                          numberOfLines={1}
+                        >
+                          {lang === 'ar'
+                            ? `سورة ${activeAudioTrack.surahNameAr} — ${activeAudioTrack.reciterNameAr}`
+                            : `Surah ${activeAudioTrack.surahNameEn} — ${activeAudioTrack.reciterNameEn}`}
+                        </Text>
+                        <Text style={styles.miniPlayerRiwayahBadge}>
+                          {activeAudioTrack.riwayah === 'warsh'
+                            ? lang === 'ar'
+                              ? 'ورش'
+                              : 'WARSH'
+                            : lang === 'ar'
+                              ? 'حفص'
+                              : 'HAFS'}
+                        </Text>
+                      </View>
+                      <View style={styles.miniPlayerProgressTrack}>
+                        <View
+                          style={[
+                            styles.miniPlayerProgressFill,
+                            { width: `${Math.max(audioProgressPercent, 4)}%` },
+                          ]}
+                        />
+                      </View>
+                    </View>
+                  </View>
+                )}
+              </>
+            )}
+          </TouchableOpacity>
+        </TouchableOpacity>
+      </Modal>
+
       {/* Bottom: Clean Bottom Navigation Bar with 4 Minimalist Icons Evenly Spaced */}
       <View style={styles.bottomNav}>
         {/* 1. Home (Highlighted in glowing gold #D4AF37) */}
         <TouchableOpacity
           style={styles.navItem}
-          onPress={() => setActiveTab('home')}
+          onPress={() => {
+            setActivePageReciter(null);
+            setActiveTab('home');
+          }}
           activeOpacity={0.8}
         >
           <View style={styles.navIconBox}>
@@ -916,17 +2402,31 @@ const styles = StyleSheet.create({
     marginHorizontal: 12,
   },
 
-  /* Sleek, Pill-Shaped Search Bar */
+  /* Sleek, Pill-Shaped Search Bar + Full-Page Search History / Results */
+  searchSectionContainer: {
+    marginBottom: 26,
+  },
   searchBarWrapper: {
     flexDirection: 'row',
     alignItems: 'center',
     height: 50,
     backgroundColor: '#133A30',
-    borderRadius: 25, // Sleek pill-shape
+    borderRadius: 25,
     borderWidth: 1,
     borderColor: 'rgba(255, 255, 255, 0.08)',
     paddingHorizontal: 18,
-    marginBottom: 26,
+  },
+  searchBarWrapperFullPage: {
+    flex: 1,
+  },
+  searchBarWrapperFocused: {
+    borderColor: 'rgba(212, 175, 55, 0.45)',
+    backgroundColor: '#154236',
+  },
+  searchBarTriggerPlaceholder: {
+    flex: 1,
+    fontSize: 14,
+    color: '#6B8E7C',
   },
   searchBarRtl: {
     flexDirection: 'row-reverse',
@@ -942,6 +2442,602 @@ const styles = StyleSheet.create({
   },
   rtlInput: {
     textAlign: 'right',
+  },
+  alignRtlText: {
+    textAlign: 'right',
+  },
+  alignLtrText: {
+    textAlign: 'left',
+  },
+  fullPageSearchContainer: {
+    flex: 1,
+    backgroundColor: '#0A221C',
+  },
+  fullPageSearchHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: 20,
+    paddingTop: 18,
+    paddingBottom: 14,
+    borderBottomWidth: 1,
+    borderBottomColor: 'rgba(255, 255, 255, 0.06)',
+  },
+  fullPageSearchBackBtn: {
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    backgroundColor: '#133A30',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  fullPageSearchScroll: {
+    flex: 1,
+  },
+  fullPageSearchContent: {
+    flexGrow: 1,
+    paddingBottom: 28,
+  },
+  searchHistoryBox: {
+    flex: 1,
+    width: '100%',
+  },
+  searchPanelHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 20,
+    paddingTop: 16,
+    paddingBottom: 12,
+  },
+  searchPanelHeaderLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+  },
+  searchPanelHeaderTitle: {
+    fontFamily: FONTS.tajawal,
+    fontSize: 13.5,
+    fontWeight: '700',
+    color: '#D4AF37',
+    letterSpacing: 0.3,
+  },
+  searchHistoryClearText: {
+    fontFamily: FONTS.tajawal,
+    fontSize: 12.5,
+    fontWeight: '600',
+    color: '#8A9E96',
+  },
+  searchHistoryEmptySpace: {
+    flex: 1,
+    minHeight: 340,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 28,
+    gap: 12,
+  },
+  searchHistoryEmptyHint: {
+    fontFamily: FONTS.tajawal,
+    fontSize: 13.5,
+    color: '#6B8E7C',
+    textAlign: 'center',
+    lineHeight: 20,
+  },
+  searchNoMatchesBox: {
+    flex: 1,
+    minHeight: 300,
+    paddingVertical: 32,
+    paddingHorizontal: 24,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  searchResultsList: {
+    gap: 6,
+  },
+  searchGroupBlock: {
+    marginBottom: 12,
+    gap: 6,
+  },
+  searchGroupLabel: {
+    fontFamily: FONTS.tajawal,
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#D4AF37',
+    letterSpacing: 0.4,
+    textTransform: 'uppercase',
+    paddingHorizontal: 20,
+    paddingTop: 14,
+    paddingBottom: 8,
+  },
+  searchResultRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: '#0B261F',
+    borderRadius: 14,
+    marginHorizontal: 20,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.05)',
+    gap: 10,
+  },
+  searchResultMainTap: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  searchResultAvatarThumb: {
+    width: 38,
+    height: 38,
+    borderRadius: 11,
+    overflow: 'hidden',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.12)',
+  },
+  searchSurahNumberBadge: {
+    width: 36,
+    height: 36,
+    borderRadius: 10,
+    backgroundColor: '#071914',
+    borderWidth: 1,
+    borderColor: 'rgba(212, 175, 55, 0.28)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  searchSurahNumberBadgeText: {
+    fontFamily: FONTS.tajawal,
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#D4AF37',
+  },
+  searchResultTextCol: {
+    flex: 1,
+  },
+  searchResultPrimaryText: {
+    fontFamily: FONTS.tajawal,
+    fontSize: 14,
+    fontWeight: '700',
+    color: '#FFFFFF',
+  },
+  searchResultSecondaryText: {
+    fontFamily: FONTS.tajawal,
+    fontSize: 11.5,
+    color: '#8A9E96',
+    marginTop: 1,
+  },
+  searchSurahArTag: {
+    fontFamily: FONTS.amiri,
+    fontSize: 16,
+    color: '#F0CE63',
+    fontWeight: '700',
+  },
+  historyRemoveItemBtn: {
+    padding: 4,
+  },
+
+  /* ================= SURAH POPUP WITH FAVORITE RECITER (WEB POPUP STYLE) ================= */
+  surahPopupBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(3, 13, 10, 0.72)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 18,
+  },
+  surahPopupCard: {
+    width: '100%',
+    maxWidth: 440,
+    backgroundColor: '#11382E',
+    borderRadius: 26,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.15)',
+    overflow: 'hidden',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 18 },
+    shadowOpacity: 0.65,
+    shadowRadius: 28,
+    elevation: 14,
+  },
+  surahPopupHeader: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    padding: 18,
+    paddingBottom: 15,
+    borderBottomWidth: 1,
+    borderBottomColor: 'rgba(255, 255, 255, 0.1)',
+    gap: 12,
+  },
+  surahPopupReciterInfo: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 14,
+  },
+  surahPopupPortraitWrap: {
+    width: 68,
+    height: 68,
+    borderRadius: 16,
+    overflow: 'hidden',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.16)',
+  },
+  surahPopupReciterTextCol: {
+    flex: 1,
+  },
+  favReciterTagRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginBottom: 3,
+  },
+  favReciterBadgeText: {
+    fontFamily: FONTS.tajawal,
+    fontSize: 10.5,
+    fontWeight: '800',
+    color: '#D4AF37',
+    letterSpacing: 0.7,
+  },
+  favReciterChangeLink: {
+    fontFamily: FONTS.tajawal,
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#9CB2A9',
+    textDecorationLine: 'underline',
+  },
+  surahPopupReciterName: {
+    fontFamily: FONTS.tajawal,
+    fontSize: 19,
+    fontWeight: '800',
+    color: '#FFFFFF',
+    lineHeight: 24,
+  },
+  surahPopupReciterOrigin: {
+    fontFamily: FONTS.tajawal,
+    fontSize: 13,
+    fontWeight: '600',
+    color: '#9CB2A9',
+    marginTop: 2,
+  },
+  surahPopupCloseBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: 'rgba(255, 255, 255, 0.1)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  surahPopupRiwayahBar: {
+    paddingHorizontal: 18,
+    paddingVertical: 11,
+    borderBottomWidth: 1,
+    borderBottomColor: 'rgba(255, 255, 255, 0.06)',
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  surahPopupBody: {
+    padding: 18,
+    gap: 14,
+  },
+  popupUnavailableBox: {
+    backgroundColor: '#0A221C',
+    borderRadius: 16,
+    padding: 16,
+    alignItems: 'center',
+    gap: 10,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.08)',
+  },
+  openFullReciterLink: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 7,
+    paddingVertical: 10,
+    paddingHorizontal: 14,
+    borderRadius: 14,
+    backgroundColor: 'rgba(212, 175, 55, 0.1)',
+    borderWidth: 1,
+    borderColor: 'rgba(212, 175, 55, 0.25)',
+  },
+  openFullReciterLinkText: {
+    fontFamily: FONTS.tajawal,
+    fontSize: 12.5,
+    fontWeight: '700',
+    color: '#F0CE63',
+  },
+  popupMiniPlayerFooter: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingHorizontal: 18,
+    paddingVertical: 13,
+    backgroundColor: '#071914',
+    borderTopWidth: 1,
+    borderTopColor: 'rgba(255, 255, 255, 0.1)',
+  },
+
+  /* ================= FULL RECITER PAGE (WEB STRUCTURE) ================= */
+  reciterPageContainer: {
+    flex: 1,
+    backgroundColor: '#0A221C',
+  },
+  reciterPageTopBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 18,
+    paddingTop: 14,
+    paddingBottom: 6,
+  },
+  reciterBackBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingVertical: 7,
+    paddingHorizontal: 12,
+    borderRadius: 18,
+    backgroundColor: '#133A30',
+    borderWidth: 1,
+    borderColor: 'rgba(212, 175, 55, 0.25)',
+  },
+  reciterBackBtnText: {
+    fontFamily: FONTS.tajawal,
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#D4AF37',
+  },
+  reciterHeroHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 16,
+    paddingHorizontal: 20,
+    paddingVertical: 14,
+    borderBottomWidth: 1,
+    borderBottomColor: 'rgba(255, 255, 255, 0.08)',
+  },
+  reciterHeroPortraitBox: {
+    width: 76,
+    height: 76,
+    borderRadius: 18,
+    overflow: 'hidden',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.16)',
+  },
+  reciterHeroTextCol: {
+    flex: 1,
+  },
+  reciterHeroName: {
+    fontFamily: FONTS.tajawal,
+    fontSize: 22,
+    fontWeight: '800',
+    color: '#FFFFFF',
+    lineHeight: 28,
+  },
+  reciterHeroOrigin: {
+    fontFamily: FONTS.tajawal,
+    fontSize: 14,
+    fontWeight: '600',
+    color: '#9CB2A9',
+    marginTop: 3,
+  },
+  reciterControlsBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    paddingHorizontal: 20,
+    paddingVertical: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: 'rgba(255, 255, 255, 0.06)',
+  },
+  riwayahSegmentedNav: {
+    flexDirection: 'row',
+    padding: 3,
+    borderRadius: 12,
+    backgroundColor: '#071914',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.1)',
+  },
+  riwayahTabBtn: {
+    paddingHorizontal: 16,
+    paddingVertical: 6,
+    borderRadius: 9,
+  },
+  riwayahTabBtnActive: {
+    backgroundColor: '#D4AF37',
+  },
+  riwayahTabBtnText: {
+    fontFamily: FONTS.tajawal,
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#9CB2A9',
+  },
+  riwayahTabBtnTextActive: {
+    color: '#061713',
+    fontWeight: '800',
+  },
+  riwayahTabBtnTextMuted: {
+    opacity: 0.48,
+  },
+  reciterSurahFilterBox: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: '#071914',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.1)',
+    paddingHorizontal: 12,
+    gap: 6,
+  },
+  reciterSurahFilterInput: {
+    flex: 1,
+    fontFamily: FONTS.tajawal,
+    fontSize: 12.5,
+    color: '#FFFFFF',
+    height: '100%',
+    paddingVertical: 0,
+  },
+  reciterSurahsListContent: {
+    paddingHorizontal: 20,
+    paddingVertical: 12,
+    gap: 8,
+  },
+  reciterSurahRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: '#0D2B23',
+    borderRadius: 14,
+    paddingVertical: 11,
+    paddingHorizontal: 12,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.06)',
+    gap: 10,
+  },
+  reciterSurahRowPlaying: {
+    backgroundColor: '#1B5243',
+    borderColor: 'rgba(212, 175, 55, 0.7)',
+  },
+  reciterSurahRowLeft: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  surahNumberSquare: {
+    width: 36,
+    height: 36,
+    borderRadius: 10,
+    backgroundColor: '#071914',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.1)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  surahNumberSquareText: {
+    fontFamily: FONTS.tajawal,
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#D4AF37',
+  },
+  reciterSurahRowTextCol: {
+    flex: 1,
+  },
+  reciterSurahTitleText: {
+    fontFamily: FONTS.tajawal,
+    fontSize: 15,
+    fontWeight: '700',
+    color: '#FFFFFF',
+  },
+  reciterSurahMetaText: {
+    fontFamily: FONTS.tajawal,
+    fontSize: 11.5,
+    color: '#9CB2A9',
+    marginTop: 1,
+  },
+  reciterSurahRowRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 11,
+  },
+  surahArabicCalligraphy: {
+    fontFamily: FONTS.amiri,
+    fontSize: 17,
+    color: '#F0CE63',
+    fontWeight: '700',
+  },
+  surahPlayCircle: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: 'rgba(212, 175, 55, 0.16)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  surahPlayCircleActive: {
+    backgroundColor: '#D4AF37',
+  },
+  unavailableRiwayahBox: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 28,
+    gap: 14,
+  },
+  unavailableRiwayahText: {
+    fontFamily: FONTS.tajawal,
+    fontSize: 14,
+    color: '#9CB2A9',
+    textAlign: 'center',
+    lineHeight: 22,
+  },
+  switchSupportedRiwayahBtn: {
+    paddingVertical: 10,
+    paddingHorizontal: 20,
+    borderRadius: 14,
+    backgroundColor: '#D4AF37',
+  },
+  switchSupportedRiwayahBtnText: {
+    fontFamily: FONTS.tajawal,
+    fontSize: 13,
+    fontWeight: '800',
+    color: '#061713',
+  },
+  miniPlayerFooter: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingHorizontal: 20,
+    paddingVertical: 12,
+    backgroundColor: '#071914',
+    borderTopWidth: 1,
+    borderTopColor: 'rgba(255, 255, 255, 0.1)',
+  },
+  miniPlayerPlayBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: '#D4AF37',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  miniPlayerInfoCol: {
+    flex: 1,
+    gap: 6,
+  },
+  miniPlayerTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  miniPlayerTitleText: {
+    flex: 1,
+    fontFamily: FONTS.tajawal,
+    fontSize: 12.5,
+    fontWeight: '700',
+    color: '#FFFFFF',
+  },
+  miniPlayerRiwayahBadge: {
+    fontFamily: FONTS.tajawal,
+    fontSize: 11,
+    fontWeight: '800',
+    color: '#F0CE63',
+  },
+  miniPlayerProgressTrack: {
+    height: 5,
+    width: '100%',
+    borderRadius: 3,
+    backgroundColor: 'rgba(255, 255, 255, 0.12)',
+    overflow: 'hidden',
+  },
+  miniPlayerProgressFill: {
+    height: '100%',
+    borderRadius: 3,
+    backgroundColor: '#D4AF37',
   },
 
   /* ================= RECENT RECITATIONS SECTION ================= */

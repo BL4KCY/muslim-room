@@ -13,11 +13,11 @@ import { FONTS } from '../theme/colors';
 import { MushafEmblem } from '../components/MushafEmblem';
 import {
   maskEmailMobile,
-  setMobileAuthToken,
   buildMobileHeaders,
   getMobileApiBaseUrl,
   extractMobileApiError,
   loginMobile,
+  signInWithGoogleMobile,
 } from '../services/api';
 import { VerifyEmailScreen } from './VerifyEmailScreen';
 import {
@@ -52,6 +52,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   const [password, setPassword] = useState('');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isGoogleSubmitting, setIsGoogleSubmitting] = useState(false);
   const [pendingVerification, setPendingVerification] = useState<{
     userId: number;
     username: string;
@@ -158,13 +159,29 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     }
   };
 
-  const handleGoogleLogin = () => {
-    setMobileAuthToken('rn-google-oauth-jwt');
-    onLoginSuccess({
-      id: 'oauth-google-uuid',
-      displayName: lang === 'ar' ? 'زياد القارئ' : 'Ziad Al-Qari',
-      maskedEmail: maskEmailMobile(email || 'ziad@gmail.com'),
-    });
+  const handleGoogleLogin = async () => {
+    if (isSubmitting || isGoogleSubmitting) return;
+    setErrorMessage(null);
+    setIsGoogleSubmitting(true);
+    try {
+      const currentUser = await signInWithGoogleMobile();
+      if (!currentUser) return;
+      onLoginSuccess({
+        id: String(currentUser.id),
+        displayName: currentUser.username,
+        maskedEmail: maskEmailMobile(currentUser.email),
+      });
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : lang === 'ar'
+            ? 'تعذر إكمال تسجيل الدخول عبر Google.'
+            : 'Google sign-in could not be completed.';
+      setErrorMessage(msg);
+    } finally {
+      setIsGoogleSubmitting(false);
+    }
   };
 
   if (pendingVerification) {
@@ -324,12 +341,22 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
 
         {/* Flat Minimal Google Button */}
         <TouchableOpacity
-          style={styles.flatGoogleButton}
+          style={[
+            styles.flatGoogleButton,
+            (isSubmitting || isGoogleSubmitting) && { opacity: 0.65 },
+          ]}
           onPress={handleGoogleLogin}
+          disabled={isSubmitting || isGoogleSubmitting}
           activeOpacity={0.85}
         >
           <Text style={styles.googleIconText}>G</Text>
-          <Text style={styles.googleButtonLabel}>{t.googleBtn}</Text>
+          <Text style={styles.googleButtonLabel}>
+            {isGoogleSubmitting
+              ? lang === 'ar'
+                ? 'جاري الاتصال بـ Google...'
+                : 'Connecting to Google...'
+              : t.googleBtn}
+          </Text>
         </TouchableOpacity>
 
         {/* Bottom Minimalist Language Switcher */}

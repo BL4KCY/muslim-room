@@ -21,4 +21,4 @@ venv/
 # uv
 uv.lock
 dev.db
-
+note.txt

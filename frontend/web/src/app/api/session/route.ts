@@ -121,7 +121,7 @@ function clearSessionCookies(res: NextResponse, isHttps: boolean): void {
     value: '',
     httpOnly: true,
     secure: isHttps,
-    sameSite: 'strict',
+    sameSite: 'lax',
     path: '/',
     maxAge: 0,
   });
@@ -232,7 +232,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     value: token,
     httpOnly: true,
     secure: isHttps,
-    sameSite: 'strict',
+    sameSite: 'lax',
     path: '/',
     maxAge,
   });

@@ -41,14 +41,17 @@ import {
   EditPencilIcon,
   CommunityIcon,
   BookmarkRibbonIcon,
-  ChevronUpIcon,
-  ChevronDownIcon,
+  DragHandleIcon,
 } from '../components/HomeIcons';
 import {
   ALL_QURAN_SURAHS,
   FAMOUS_RECITERS,
+  MobileRiwayah,
+  detectMobileTrackRiwayah,
   findReciterByMp3Id,
   findSurahByNumber,
+  reciterSupportsRiwayah,
+  resolveMobileReciterMoshaf,
 } from '../data/quranCatalog';
 import {
   ApiInviteOut,
@@ -67,6 +70,7 @@ import {
   listPlaylistDetailsMobile,
   listPlaylistInvitesMobile,
   movePlaylistTrackMobile,
+  recordMobileRecentRecitation,
   removePlaylistInviteMobile,
   removePlaylistTrackMobile,
   setPlaylistInviteMobile,
@@ -86,9 +90,12 @@ function formatClockSeconds(seconds: number): string {
 function getTrackDisplayNames(track: ApiTrackOut, lang: MobileLanguage): {
   surahLabel: string;
   qariLabel: string;
+  riwayahLabel: string;
+  riwayah: MobileRiwayah;
 } {
   const surah = findSurahByNumber(track.surah_number);
   const reciter = findReciterByMp3Id(track.reciter_id);
+  const riwayah = detectMobileTrackRiwayah(track.reciter_id, track.moshaf_id);
 
   const surahLabel = surah
     ? lang === 'ar'
@@ -102,8 +109,267 @@ function getTrackDisplayNames(track: ApiTrackOut, lang: MobileLanguage): {
       : reciter.nameEn
     : track.reciter_name;
 
-  return { surahLabel, qariLabel };
+  const riwayahLabel =
+    riwayah === 'warsh'
+      ? lang === 'ar'
+        ? 'ورش'
+        : 'Warsh'
+      : lang === 'ar'
+        ? 'حفص'
+        : 'Hafs';
+
+  return { surahLabel, qariLabel, riwayahLabel, riwayah };
 }
+
+interface DraggableTrackRowProps {
+  track: ApiTrackOut;
+  index: number;
+  totalTracks: number;
+  canEdit: boolean;
+  canReorder: boolean;
+  isRtl: boolean;
+  lang: MobileLanguage;
+  isPlaying: boolean;
+  draggingIndex: number | null;
+  hoverIndex: number | null;
+  rowStepHeight: number;
+  onRowMeasured: (heightWithGap: number) => void;
+  onDragStart: (index: number) => void;
+  onDragHover: (targetIndex: number) => void;
+  onDragRelease: (fromIndex: number, toIndex: number) => void;
+  onPlayPress: () => void;
+  onDeletePress: () => void;
+}
+
+const DraggableTrackRow: React.FC<DraggableTrackRowProps> = ({
+  track,
+  index,
+  totalTracks,
+  canEdit,
+  canReorder,
+  isRtl,
+  lang,
+  isPlaying,
+  draggingIndex,
+  hoverIndex,
+  rowStepHeight,
+  onRowMeasured,
+  onDragStart,
+  onDragHover,
+  onDragRelease,
+  onPlayPress,
+  onDeletePress,
+}) => {
+  const dragY = useRef(new Animated.Value(0)).current;
+  const latestRef = useRef({
+    index,
+    totalTracks,
+    canReorder,
+    rowStepHeight,
+    onDragStart,
+    onDragHover,
+    onDragRelease,
+  });
+  latestRef.current = {
+    index,
+    totalTracks,
+    canReorder,
+    rowStepHeight,
+    onDragStart,
+    onDragHover,
+    onDragRelease,
+  };
+
+  const panResponder = useRef(
+    PanResponder.create({
+      onStartShouldSetPanResponder: () => latestRef.current.canReorder,
+      onMoveShouldSetPanResponder: () => latestRef.current.canReorder,
+      onPanResponderTerminationRequest: () => false,
+      onShouldBlockNativeResponder: () => true,
+      onPanResponderGrant: () => {
+        dragY.setValue(0);
+        latestRef.current.onDragStart(latestRef.current.index);
+      },
+      onPanResponderMove: (_, gestureState) => {
+        const { index: curIdx, totalTracks: count, rowStepHeight: step } =
+          latestRef.current;
+        const minDy = -curIdx * step;
+        const maxDy = (count - 1 - curIdx) * step;
+        const clampedDy = Math.max(minDy - 12, Math.min(maxDy + 12, gestureState.dy));
+        dragY.setValue(clampedDy);
+        const slot = Math.round(curIdx + clampedDy / step);
+        const target = Math.max(0, Math.min(count - 1, slot));
+        latestRef.current.onDragHover(target);
+      },
+      onPanResponderRelease: (_, gestureState) => {
+        const { index: curIdx, totalTracks: count, rowStepHeight: step } =
+          latestRef.current;
+        const minDy = -curIdx * step;
+        const maxDy = (count - 1 - curIdx) * step;
+        const clampedDy = Math.max(minDy, Math.min(maxDy, gestureState.dy));
+        const slot = Math.round(curIdx + clampedDy / step);
+        const target = Math.max(0, Math.min(count - 1, slot));
+        dragY.setValue(0);
+        latestRef.current.onDragRelease(curIdx, target);
+      },
+      onPanResponderTerminate: (_, gestureState) => {
+        const { index: curIdx, totalTracks: count, rowStepHeight: step } =
+          latestRef.current;
+        const minDy = -curIdx * step;
+        const maxDy = (count - 1 - curIdx) * step;
+        const clampedDy = Math.max(minDy, Math.min(maxDy, gestureState.dy));
+        const slot = Math.round(curIdx + clampedDy / step);
+        const target = Math.max(0, Math.min(count - 1, slot));
+        dragY.setValue(0);
+        latestRef.current.onDragRelease(curIdx, target);
+      },
+    })
+  ).current;
+
+  const isBeingDragged = draggingIndex === index;
+  let neighborOffset = 0;
+  if (
+    draggingIndex !== null &&
+    hoverIndex !== null &&
+    draggingIndex !== index
+  ) {
+    if (draggingIndex < index && index <= hoverIndex) {
+      neighborOffset = -rowStepHeight;
+    } else if (hoverIndex <= index && index < draggingIndex) {
+      neighborOffset = rowStepHeight;
+    }
+  }
+
+  const names = getTrackDisplayNames(track, lang);
+
+  return (
+    <Animated.View
+      onLayout={(e) => {
+        const h = e.nativeEvent.layout.height;
+        if (h > 30) {
+          onRowMeasured(h + 8);
+        }
+      }}
+      style={[
+        styles.trackItemRow,
+        isRtl && styles.rtlRow,
+        isPlaying && styles.trackItemRowPlaying,
+        isBeingDragged && styles.trackItemRowDragging,
+        isBeingDragged
+          ? { transform: [{ translateY: dragY }, { scale: 1.02 }] }
+          : neighborOffset !== 0
+            ? { transform: [{ translateY: neighborOffset }] }
+            : undefined,
+      ]}
+    >
+      {canReorder && (
+        <View
+          style={styles.dragHandleTouchZone}
+          {...panResponder.panHandlers}
+        >
+          <DragHandleIcon
+            size={18}
+            color={isBeingDragged ? '#F0CE63' : '#D4AF37'}
+          />
+        </View>
+      )}
+
+      <View
+        style={[
+          styles.trackIndexBadge,
+          isPlaying && styles.trackIndexBadgePlaying,
+        ]}
+      >
+        <Text
+          style={[
+            styles.trackIndexText,
+            isPlaying && styles.trackIndexTextPlaying,
+          ]}
+        >
+          #{index + 1}
+        </Text>
+      </View>
+
+      <TouchableOpacity
+        style={[
+          styles.trackDetailsCol,
+          isRtl ? styles.alignRtl : styles.alignLtr,
+        ]}
+        onPress={onPlayPress}
+        disabled={draggingIndex !== null}
+        activeOpacity={0.8}
+      >
+        <Text
+          style={[
+            styles.trackSurahTitle,
+            {
+              fontFamily: lang === 'ar' ? FONTS.amiri : FONTS.tajawal,
+            },
+            isPlaying && styles.trackSurahTitlePlaying,
+          ]}
+          numberOfLines={1}
+        >
+          {names.surahLabel}
+        </Text>
+
+        <View style={[styles.trackSubMetaRow, isRtl && styles.rtlRow]}>
+          <Text style={styles.trackQariName} numberOfLines={1}>
+            {names.qariLabel}
+            {track.added_by_username
+              ? lang === 'ar'
+                ? ` • @${track.added_by_username}`
+                : ` • @${track.added_by_username}`
+              : ''}
+          </Text>
+          <View
+            style={[
+              styles.trackRiwayahPill,
+              names.riwayah === 'warsh' && styles.trackRiwayahPillWarsh,
+            ]}
+          >
+            <Text
+              style={[
+                styles.trackRiwayahPillText,
+                names.riwayah === 'warsh' && styles.trackRiwayahPillTextWarsh,
+              ]}
+            >
+              {names.riwayahLabel}
+            </Text>
+          </View>
+        </View>
+      </TouchableOpacity>
+
+      <View style={[styles.trackActionsRow, isRtl && styles.rtlRow]}>
+        <TouchableOpacity
+          style={[
+            styles.trackPlayBtn,
+            isPlaying && styles.trackPlayBtnPlaying,
+          ]}
+          onPress={onPlayPress}
+          disabled={draggingIndex !== null}
+          activeOpacity={0.8}
+        >
+          {isPlaying ? (
+            <PauseIcon size={12} color="#0A221C" />
+          ) : (
+            <PlayIcon size={12} color="#D4AF37" />
+          )}
+        </TouchableOpacity>
+
+        {canEdit && (
+          <TouchableOpacity
+            style={styles.trackDeleteBtn}
+            onPress={onDeletePress}
+            disabled={draggingIndex !== null}
+            activeOpacity={0.7}
+          >
+            <TrashIcon size={15} color="#E06D6D" />
+          </TouchableOpacity>
+        )}
+      </View>
+    </Animated.View>
+  );
+};
 
 interface SwipeablePlaylistItemProps {
   playlist: ApiPlaylistDetail;
@@ -451,14 +717,22 @@ export const PlaylistScreen: React.FC<PlaylistScreenProps> = ({
   const [inviteCanEdit, setInviteCanEdit] = useState<boolean>(false);
   const [isSubmittingInvite, setIsSubmittingInvite] = useState<boolean>(false);
 
-  // Add Track Modal state (Full Surahs 1..114 + verified Qaris)
+  // Add Track Modal state (Full Surahs 1..114 + Riwayah + verified Qaris)
   const [isAddTrackModalOpen, setIsAddTrackModalOpen] = useState(false);
   const [addSurahNumber, setAddSurahNumber] = useState<number>(18);
+  const [addRiwayah, setAddRiwayah] = useState<MobileRiwayah>('hafs');
   const [addReciterId, setAddReciterId] = useState<string>(FAMOUS_RECITERS[0].id);
   const [addModalTab, setAddModalTab] = useState<'surah' | 'reciter'>('surah');
   const [addSurahSearch, setAddSurahSearch] = useState('');
   const [addReciterSearch, setAddReciterSearch] = useState('');
   const [isAddingTrack, setIsAddingTrack] = useState(false);
+
+  // Sliding Drag-to-Reorder state for playlist tracks
+  const [draggingTrackIndex, setDraggingTrackIndex] = useState<number | null>(
+    null
+  );
+  const [hoverTrackIndex, setHoverTrackIndex] = useState<number | null>(null);
+  const [measuredRowStep, setMeasuredRowStep] = useState<number>(66);
 
   // Create Playlist Modal state (Name, Visibility, Edit License — no description)
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
@@ -531,6 +805,15 @@ export const PlaylistScreen: React.FC<PlaylistScreenProps> = ({
       try {
         player.replace({ uri: track.audio_url, name: track.title });
         player.play();
+        void recordMobileRecentRecitation(user.id, {
+          surahNumber: track.surah_number,
+          reciterId: track.reciter_id,
+          moshafId: track.moshaf_id,
+          title: track.title,
+          reciterName: track.reciter_name,
+          audioUrl: track.audio_url,
+          playlistId,
+        });
       } catch {
         showToast(
           lang === 'ar'
@@ -539,7 +822,7 @@ export const PlaylistScreen: React.FC<PlaylistScreenProps> = ({
         );
       }
     },
-    [lang, player, showToast]
+    [lang, player, showToast, user.id]
   );
 
   // Load visible playlists + full details (/playlists/{id}) from backend
@@ -1040,17 +1323,32 @@ export const PlaylistScreen: React.FC<PlaylistScreenProps> = ({
     }
   };
 
-  // Add Track (Full Surah + Verified Reciter)
+  // Select Riwayah in Add Surah Modal (auto-switches Qari if current doesn't support it)
+  const handleSelectAddRiwayah = (nextRiwayah: MobileRiwayah) => {
+    setAddRiwayah(nextRiwayah);
+    const currentRec = FAMOUS_RECITERS.find((r) => r.id === addReciterId);
+    if (!currentRec || !reciterSupportsRiwayah(currentRec, nextRiwayah)) {
+      const firstMatch = FAMOUS_RECITERS.find((r) =>
+        reciterSupportsRiwayah(r, nextRiwayah)
+      );
+      if (firstMatch) {
+        setAddReciterId(firstMatch.id);
+      }
+    }
+  };
+
+  // Add Track (Full Surah + Selected Riwayah + Verified Reciter)
   const handleAddTrackSubmit = async () => {
     if (!activePlaylist || isAddingTrack) return;
     const reciterObj =
       FAMOUS_RECITERS.find((r) => r.id === addReciterId) || FAMOUS_RECITERS[0];
+    const resolved = resolveMobileReciterMoshaf(reciterObj, addRiwayah);
 
     setIsAddingTrack(true);
     try {
       const updated = await addPlaylistTrackMobile(activePlaylist.id, {
-        reciter_id: reciterObj.mp3ReciterId,
-        moshaf_id: reciterObj.mp3MoshafId,
+        reciter_id: resolved.reciterId,
+        moshaf_id: resolved.moshafId,
         surah_number: addSurahNumber,
       });
       setActivePlaylist(updated);
@@ -1088,26 +1386,38 @@ export const PlaylistScreen: React.FC<PlaylistScreenProps> = ({
     }
   };
 
-  // Reorder Track (Move Up / Move Down)
-  const handleMoveTrack = async (index: number, direction: -1 | 1) => {
-    if (!activePlaylist) return;
+  // Sliding Drag-to-Reorder Track Handler
+  const handleSlideReorderTrack = async (
+    fromIndex: number,
+    toIndex: number
+  ) => {
+    setDraggingTrackIndex(null);
+    setHoverTrackIndex(null);
+    if (!activePlaylist || fromIndex === toIndex) return;
     const tracks = activePlaylist.tracks;
-    const track = tracks[index];
-    if (!track) return;
-    if (direction === -1 && index === 0) return;
-    if (direction === 1 && index >= tracks.length - 1) return;
+    const movedTrack = tracks[fromIndex];
+    if (!movedTrack || toIndex < 0 || toIndex >= tracks.length) return;
 
-    const afterTrackId =
-      direction === -1
-        ? index >= 2
-          ? tracks[index - 2].id
-          : null
-        : tracks[index + 1].id;
+    const remaining = tracks.filter((_, idx) => idx !== fromIndex);
+    const afterTrackId = toIndex === 0 ? null : remaining[toIndex - 1].id;
+
+    // Optimistically update local track order so sliding feels instantaneous
+    const optimisticTracks = [
+      ...remaining.slice(0, toIndex),
+      movedTrack,
+      ...remaining.slice(toIndex),
+    ];
+    const optimisticDetail: ApiPlaylistDetail = {
+      ...activePlaylist,
+      tracks: optimisticTracks,
+    };
+    setActivePlaylist(optimisticDetail);
+    applyPlaylistDetail(optimisticDetail);
 
     try {
       const updated = await movePlaylistTrackMobile(
         activePlaylist.id,
-        track.id,
+        movedTrack.id,
         afterTrackId
       );
       setActivePlaylist(updated);
@@ -1116,6 +1426,7 @@ export const PlaylistScreen: React.FC<PlaylistScreenProps> = ({
       showToast(
         err instanceof Error ? err.message : 'Could not reorder track.'
       );
+      await reloadActiveById(activePlaylist.id);
     }
   };
 
@@ -1229,6 +1540,7 @@ export const PlaylistScreen: React.FC<PlaylistScreenProps> = ({
   });
 
   const addFilteredReciters = FAMOUS_RECITERS.filter((r) => {
+    if (!reciterSupportsRiwayah(r, addRiwayah)) return false;
     if (!addReciterSearch.trim()) return true;
     const q = addReciterSearch.trim().toLowerCase();
     return (
@@ -1392,110 +1704,6 @@ export const PlaylistScreen: React.FC<PlaylistScreenProps> = ({
           </View>
         ) : (
           <>
-            {/* Featured Top Playlist Card */}
-            {selectedFilter === 'all' && !searchQuery.trim() && featuredPlaylist && (
-              <TouchableOpacity
-                style={styles.heroCard}
-                onPress={() => openPlaylistById(featuredPlaylist.id)}
-                activeOpacity={0.9}
-              >
-                <View style={[styles.heroCardTop, isRtl && styles.rtlRow]}>
-                  <View style={[styles.heroBadgeRow, isRtl && styles.rtlRow]}>
-                    <View style={styles.heroBadgePill}>
-                      <Text style={styles.heroBadgeText}>
-                        {featuredPlaylist.owner_id === currentUserId
-                          ? lang === 'ar'
-                            ? 'قائمتك'
-                            : 'Your Playlist'
-                          : featuredPlaylist.is_member
-                            ? lang === 'ar'
-                              ? 'قائمة محفوظة'
-                              : 'Saved Playlist'
-                            : lang === 'ar'
-                              ? 'قائمة عامة'
-                              : 'Featured Public'}
-                      </Text>
-                    </View>
-
-                    {featuredPlaylist.visibility === 'private' ? (
-                      <View style={styles.cardLockPill}>
-                        <LockIcon size={11} color="#D4AF37" />
-                        <Text style={styles.cardLockText}>
-                          {lang === 'ar' ? 'خاصة' : 'Private'}
-                        </Text>
-                      </View>
-                    ) : (
-                      <View style={styles.cardPublicPill}>
-                        <GlobeIcon size={11} color="#2DD4BF" />
-                        <Text style={styles.cardPublicText}>
-                          {lang === 'ar' ? 'عامة' : 'Public'}
-                        </Text>
-                      </View>
-                    )}
-                  </View>
-
-                  {featuredPlaylist.owner_id !== currentUserId && (
-                    <TouchableOpacity
-                      onPress={(e) => {
-                        e.stopPropagation();
-                        handleToggleSaveMembership(featuredPlaylist);
-                      }}
-                      style={styles.heroHeartBtn}
-                    >
-                      {featuredPlaylist.is_member ? (
-                        <StarFavoriteIcon size={20} color="#D4AF37" />
-                      ) : (
-                        <BookmarkRibbonIcon size={20} color="#8A9E96" />
-                      )}
-                    </TouchableOpacity>
-                  )}
-                </View>
-
-                <Text
-                  style={[
-                    styles.heroTitle,
-                    { fontFamily: FONTS.tajawal },
-                    isRtl ? styles.alignRtlText : styles.alignLtrText,
-                  ]}
-                >
-                  {featuredPlaylist.name}
-                </Text>
-
-                <View style={[styles.heroFooterRow, isRtl && styles.rtlRow]}>
-                  <View
-                    style={[
-                      styles.heroMetaCol,
-                      isRtl ? styles.alignRtl : styles.alignLtr,
-                    ]}
-                  >
-                    <Text style={styles.heroMetaText}>
-                      {featuredPlaylist.tracks.length}{' '}
-                      {lang === 'ar'
-                        ? 'سور'
-                        : featuredPlaylist.tracks.length === 1
-                          ? 'Surah'
-                          : 'Surahs'}{' '}
-                      • {featuredPlaylist.member_count}{' '}
-                      {lang === 'ar' ? 'أعضاء' : 'members'}
-                    </Text>
-                  </View>
-
-                  <TouchableOpacity
-                    style={styles.heroPlayBtn}
-                    onPress={(e) => {
-                      e.stopPropagation();
-                      openPlaylistById(featuredPlaylist.id, true);
-                    }}
-                    activeOpacity={0.85}
-                  >
-                    <PlayIcon size={16} color="#0A221C" />
-                    <Text style={styles.heroPlayBtnText}>
-                      {lang === 'ar' ? 'تشغيل القائمة' : 'Play'}
-                    </Text>
-                  </TouchableOpacity>
-                </View>
-              </TouchableOpacity>
-            )}
 
             {/* Section Title */}
             <View style={[styles.sectionTitleRow, isRtl && styles.rtlRow]}>
@@ -1512,17 +1720,7 @@ export const PlaylistScreen: React.FC<PlaylistScreenProps> = ({
               </Text>
             </View>
 
-            {/* Gesture Tip */}
-            {filteredPlaylists.length > 0 && (
-              <View style={[styles.gestureTipRow, isRtl && styles.rtlRow]}>
-                <Text style={styles.gestureTipText}>
-                  {lang === 'ar'
-                    ? 'المحفوظة وقوائمك تظهر أولاً • اسحب يميناً للحذف أو يساراً للتعديل'
-                    : 'Saved & owned appear first • Swipe right to delete • Swipe left to edit'}
-                </Text>
-              </View>
-            )}
-
+            {/*empty playlist*/}
             {filteredPlaylists.length === 0 ? (
               <View style={styles.emptyTracksContainer}>
                 <View style={{ marginBottom: 12 }}>
@@ -1632,7 +1830,8 @@ export const PlaylistScreen: React.FC<PlaylistScreenProps> = ({
               {getTrackDisplayNames(playingTrack, lang).surahLabel}
             </Text>
             <Text style={styles.miniPlayerQari} numberOfLines={1}>
-              {getTrackDisplayNames(playingTrack, lang).qariLabel} •{' '}
+              {getTrackDisplayNames(playingTrack, lang).qariLabel} (
+              {getTrackDisplayNames(playingTrack, lang).riwayahLabel}) •{' '}
               {formatClockSeconds(playerStatus.currentTime)} /{' '}
               {formatClockSeconds(playerStatus.duration)}
             </Text>
@@ -1783,52 +1982,6 @@ export const PlaylistScreen: React.FC<PlaylistScreenProps> = ({
                 {/* Owner Controls: Edit License Toggle + Direct Username Invites */}
                 {activePlaylist.is_owner ? (
                   <View style={styles.ownerSectionWrap}>
-                    <View style={[styles.adminControlBar, isRtl && styles.rtlRow]}>
-                      <TouchableOpacity
-                        style={[
-                          styles.permToggleBtn,
-                          activePlaylist.edit_license === 'everyone'
-                            ? styles.permToggleBtnActive
-                            : styles.permToggleBtnLocked,
-                          isRtl && styles.rtlRow,
-                        ]}
-                        onPress={handleToggleEditLicenseQuick}
-                        activeOpacity={0.8}
-                      >
-                        {activePlaylist.edit_license === 'invited' ? (
-                          <LockIcon size={12} color="#D4AF37" />
-                        ) : (
-                          <GlobeIcon size={12} color="#2DD4BF" />
-                        )}
-                        <Text style={styles.permToggleBtnText}>
-                          {activePlaylist.edit_license === 'invited'
-                            ? lang === 'ar'
-                              ? 'التعديل: للمدعوين فقط'
-                              : 'Edit: Invited Only'
-                            : lang === 'ar'
-                              ? 'التعديل: متاح للجميع'
-                              : 'Edit: Everyone'}
-                        </Text>
-                      </TouchableOpacity>
-
-                      <TouchableOpacity
-                        style={[styles.manageInvitesToggleBtn, isRtl && styles.rtlRow]}
-                        onPress={() => {
-                          const next = !isInvitesExpanded;
-                          setIsInvitesExpanded(next);
-                          if (next) loadInvitesForOwner(activePlaylist.id);
-                        }}
-                        activeOpacity={0.85}
-                      >
-                        <CommunityIcon size={15} color="#0A221C" />
-                        <Text style={styles.manageInvitesToggleText}>
-                          {lang === 'ar'
-                            ? `دعوة مستخدم (${invitesList.length})`
-                            : `Invite Users (${invitesList.length})`}
-                        </Text>
-                      </TouchableOpacity>
-                    </View>
-
                     {isInvitesExpanded && (
                       <View style={styles.invitesPanelCard}>
                         <Text
@@ -1998,18 +2151,8 @@ export const PlaylistScreen: React.FC<PlaylistScreenProps> = ({
                     onPress={() => setIsShuffleOn(!isShuffleOn)}
                     activeOpacity={0.8}
                   >
-                    <ShuffleIcon
-                      size={16}
-                      color={isShuffleOn ? '#0A221C' : '#D4AF37'}
+                    <ShuffleIcon size={16} color={isShuffleOn ? '#0A221C' : '#D4AF37'}
                     />
-                    <Text
-                      style={[
-                        styles.shuffleActionBtnText,
-                        isShuffleOn && styles.shuffleActionBtnTextActive,
-                      ]}
-                    >
-                      {lang === 'ar' ? 'خلط' : 'Shuffle'}
-                    </Text>
                   </TouchableOpacity>
 
                   {activePlaylist.can_edit && (
@@ -2019,19 +2162,29 @@ export const PlaylistScreen: React.FC<PlaylistScreenProps> = ({
                       activeOpacity={0.8}
                     >
                       <PlusIcon size={14} color="#D4AF37" />
-                      <Text style={styles.addTrackActionBtnText}>
-                        {lang === 'ar' ? 'إضافة سورة' : 'Add Surah'}
-                      </Text>
                     </TouchableOpacity>
                   )}
                 </View>
 
-                {/* Scrollable Tracks List */}
+                {/* Scrollable Tracks List (Scroll locks while sliding a track) */}
+                {activePlaylist.can_edit && activePlaylist.tracks.length > 1 && (
+                  <Text
+                    style={[
+                      styles.dragReorderHintText,
+                      isRtl ? styles.alignRtlText : styles.alignLtrText,
+                    ]}
+                  >
+                    {lang === 'ar'
+                      ? 'اسحب مقبض (⋮⋮) لأعلى أو لأسفل لترتيب السور'
+                      : 'Slide the (⋮⋮) handle up or down to reorder Surahs'}
+                  </Text>
+                )}
                 <ScrollView
                   style={styles.tracksScrollView}
                   contentContainerStyle={styles.tracksScrollContent}
                   showsVerticalScrollIndicator={false}
                   keyboardShouldPersistTaps="handled"
+                  scrollEnabled={draggingTrackIndex === null}
                 >
                   {activePlaylist.tracks.length === 0 ? (
                     <View style={styles.emptyTracksContainer}>
@@ -2051,8 +2204,8 @@ export const PlaylistScreen: React.FC<PlaylistScreenProps> = ({
                       <Text style={styles.emptyTracksSubtitle}>
                         {activePlaylist.can_edit
                           ? lang === 'ar'
-                            ? 'اضغط على «إضافة سورة» لاختيار السورة والقارئ من المصحف الكامل (١١٤ سورة).'
-                            : 'Tap "Add Surah" to pick any full Surah (114 Surahs) and reciter.'
+                            ? 'اضغط على «إضافة سورة» لاختيار السورة والرواية والقارئ من المصحف الكامل (١١٤ سورة).'
+                            : 'Tap "Add Surah" to pick any full Surah (114 Surahs), Riwayah, and reciter.'
                           : lang === 'ar'
                             ? 'لم تتم إضافة سور إلى هذه القائمة بعد.'
                             : 'No recitations have been added yet.'}
@@ -2073,129 +2226,46 @@ export const PlaylistScreen: React.FC<PlaylistScreenProps> = ({
                       )}
                     </View>
                   ) : (
-                    activePlaylist.tracks.map((track, index) => {
-                      const isThisTrackPlaying =
-                        playingTrack?.id === track.id && isAudioPlaying;
-                      const names = getTrackDisplayNames(track, lang);
-
-                      return (
-                        <View
-                          key={track.id}
-                          style={[
-                            styles.trackItemRow,
-                            isRtl && styles.rtlRow,
-                            isThisTrackPlaying && styles.trackItemRowPlaying,
-                          ]}
-                        >
-                          <View
-                            style={[
-                              styles.trackIndexBadge,
-                              isThisTrackPlaying && styles.trackIndexBadgePlaying,
-                            ]}
-                          >
-                            <Text
-                              style={[
-                                styles.trackIndexText,
-                                isThisTrackPlaying && styles.trackIndexTextPlaying,
-                              ]}
-                            >
-                              #{index + 1}
-                            </Text>
-                          </View>
-
-                          <TouchableOpacity
-                            style={[
-                              styles.trackDetailsCol,
-                              isRtl ? styles.alignRtl : styles.alignLtr,
-                            ]}
-                            onPress={() => handlePlayTrackInActive(track)}
-                            activeOpacity={0.8}
-                          >
-                            <Text
-                              style={[
-                                styles.trackSurahTitle,
-                                {
-                                  fontFamily:
-                                    lang === 'ar' ? FONTS.amiri : FONTS.tajawal,
-                                },
-                                isThisTrackPlaying && styles.trackSurahTitlePlaying,
-                              ]}
-                              numberOfLines={1}
-                            >
-                              {names.surahLabel}
-                            </Text>
-
-                            <Text style={styles.trackQariName} numberOfLines={1}>
-                              {names.qariLabel}
-                              {track.added_by_username
-                                ? lang === 'ar'
-                                  ? ` • أضافها @${track.added_by_username}`
-                                  : ` • by @${track.added_by_username}`
-                                : ''}
-                            </Text>
-                          </TouchableOpacity>
-
-                          <View
-                            style={[styles.trackActionsRow, isRtl && styles.rtlRow]}
-                          >
-                            {activePlaylist.can_edit &&
-                              activePlaylist.tracks.length > 1 && (
-                                <View style={styles.reorderBtnsCol}>
-                                  <TouchableOpacity
-                                    style={[
-                                      styles.reorderMiniBtn,
-                                      index === 0 && { opacity: 0.25 },
-                                    ]}
-                                    disabled={index === 0}
-                                    onPress={() => handleMoveTrack(index, -1)}
-                                  >
-                                    <ChevronUpIcon size={14} color="#D4AF37" />
-                                  </TouchableOpacity>
-                                  <TouchableOpacity
-                                    style={[
-                                      styles.reorderMiniBtn,
-                                      index === activePlaylist.tracks.length - 1 && {
-                                        opacity: 0.25,
-                                      },
-                                    ]}
-                                    disabled={
-                                      index === activePlaylist.tracks.length - 1
-                                    }
-                                    onPress={() => handleMoveTrack(index, 1)}
-                                  >
-                                    <ChevronDownIcon size={14} color="#D4AF37" />
-                                  </TouchableOpacity>
-                                </View>
-                              )}
-
-                            <TouchableOpacity
-                              style={[
-                                styles.trackPlayBtn,
-                                isThisTrackPlaying && styles.trackPlayBtnPlaying,
-                              ]}
-                              onPress={() => handlePlayTrackInActive(track)}
-                              activeOpacity={0.8}
-                            >
-                              {isThisTrackPlaying ? (
-                                <PauseIcon size={12} color="#0A221C" />
-                              ) : (
-                                <PlayIcon size={12} color="#D4AF37" />
-                              )}
-                            </TouchableOpacity>
-
-                            {activePlaylist.can_edit && (
-                              <TouchableOpacity
-                                style={styles.trackDeleteBtn}
-                                onPress={() => handleDeleteTrack(track.id)}
-                                activeOpacity={0.7}
-                              >
-                                <TrashIcon size={15} color="#E06D6D" />
-                              </TouchableOpacity>
-                            )}
-                          </View>
-                        </View>
-                      );
-                    })
+                    activePlaylist.tracks.map((track, index) => (
+                      <DraggableTrackRow
+                        key={track.id}
+                        track={track}
+                        index={index}
+                        totalTracks={activePlaylist.tracks.length}
+                        canEdit={activePlaylist.can_edit}
+                        canReorder={
+                          activePlaylist.can_edit &&
+                          activePlaylist.tracks.length > 1
+                        }
+                        isRtl={isRtl}
+                        lang={lang}
+                        isPlaying={
+                          playingTrack?.id === track.id && isAudioPlaying
+                        }
+                        draggingIndex={draggingTrackIndex}
+                        hoverIndex={hoverTrackIndex}
+                        rowStepHeight={measuredRowStep}
+                        onRowMeasured={(stepH) => {
+                          if (Math.abs(stepH - measuredRowStep) > 1.5) {
+                            setMeasuredRowStep(stepH);
+                          }
+                        }}
+                        onDragStart={(idx) => {
+                          setDraggingTrackIndex(idx);
+                          setHoverTrackIndex(idx);
+                        }}
+                        onDragHover={(targetIdx) => {
+                          setHoverTrackIndex((prev) =>
+                            prev === targetIdx ? prev : targetIdx
+                          );
+                        }}
+                        onDragRelease={(fromIdx, toIdx) => {
+                          void handleSlideReorderTrack(fromIdx, toIdx);
+                        }}
+                        onPlayPress={() => handlePlayTrackInActive(track)}
+                        onDeletePress={() => void handleDeleteTrack(track.id)}
+                      />
+                    ))
                   )}
                 </ScrollView>
               </>
@@ -2234,6 +2304,50 @@ export const PlaylistScreen: React.FC<PlaylistScreenProps> = ({
               >
                 <CloseIcon size={20} color="#8A9E96" />
               </TouchableOpacity>
+            </View>
+
+            {/* Riwayah Option Selector (Hafs / Warsh) */}
+            <View style={[styles.riwayahPickerBar, isRtl && styles.rtlRow]}>
+              <Text style={styles.riwayahPickerLabel}>
+                {lang === 'ar' ? 'الرواية:' : 'Riwayah:'}
+              </Text>
+              <View style={[styles.riwayahPillsGroup, isRtl && styles.rtlRow]}>
+                <TouchableOpacity
+                  style={[
+                    styles.riwayahChoicePill,
+                    addRiwayah === 'hafs' && styles.riwayahChoicePillActive,
+                  ]}
+                  onPress={() => handleSelectAddRiwayah('hafs')}
+                  activeOpacity={0.85}
+                >
+                  <Text
+                    style={[
+                      styles.riwayahChoiceText,
+                      addRiwayah === 'hafs' && styles.riwayahChoiceTextActive,
+                    ]}
+                  >
+                    {lang === 'ar' ? 'حفص عن عاصم' : "Hafs 'an 'Asim"}
+                  </Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={[
+                    styles.riwayahChoicePill,
+                    addRiwayah === 'warsh' && styles.riwayahChoicePillActive,
+                  ]}
+                  onPress={() => handleSelectAddRiwayah('warsh')}
+                  activeOpacity={0.85}
+                >
+                  <Text
+                    style={[
+                      styles.riwayahChoiceText,
+                      addRiwayah === 'warsh' && styles.riwayahChoiceTextActive,
+                    ]}
+                  >
+                    {lang === 'ar' ? 'ورش عن نافع' : "Warsh 'an Nafi'"}
+                  </Text>
+                </TouchableOpacity>
+              </View>
             </View>
 
             <View style={[styles.suggestSelectionBanner, isRtl && styles.rtlRow]}>
@@ -2305,7 +2419,7 @@ export const PlaylistScreen: React.FC<PlaylistScreenProps> = ({
                     addModalTab === 'reciter' && styles.suggestTabBtnTextActive,
                   ]}
                 >
-                  {lang === 'ar' ? 'القراء' : 'Reciters'}
+                  {lang === 'ar' ? 'القراء' : 'Reciters'} ({addFilteredReciters.length})
                 </Text>
               </TouchableOpacity>
             </View>
@@ -3863,6 +3977,103 @@ const styles = StyleSheet.create({
   trackItemRowPlaying: {
     borderColor: '#D4AF37',
     backgroundColor: '#14382E',
+  },
+  trackItemRowDragging: {
+    borderColor: '#F0CE63',
+    backgroundColor: '#1B4B3D',
+    zIndex: 40,
+    elevation: 12,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.45,
+    shadowRadius: 10,
+  },
+  dragReorderHintText: {
+    fontFamily: FONTS.tajawal,
+    fontSize: 11,
+    color: '#8A9E96',
+    marginBottom: 6,
+    paddingHorizontal: 2,
+  },
+  dragHandleTouchZone: {
+    paddingVertical: 8,
+    paddingHorizontal: 4,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  trackSubMetaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  trackRiwayahPill: {
+    paddingHorizontal: 6,
+    paddingVertical: 1.5,
+    borderRadius: 6,
+    backgroundColor: 'rgba(45, 212, 191, 0.14)',
+    borderWidth: 1,
+    borderColor: 'rgba(45, 212, 191, 0.35)',
+  },
+  trackRiwayahPillWarsh: {
+    backgroundColor: 'rgba(212, 175, 55, 0.16)',
+    borderColor: 'rgba(212, 175, 55, 0.45)',
+  },
+  trackRiwayahPillText: {
+    fontFamily: FONTS.tajawal,
+    fontSize: 9.5,
+    fontWeight: '700',
+    color: '#2DD4BF',
+  },
+  trackRiwayahPillTextWarsh: {
+    color: '#F0CE63',
+  },
+  riwayahPickerBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: '#091E18',
+    borderRadius: 12,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    marginBottom: 10,
+    borderWidth: 1,
+    borderColor: 'rgba(212, 175, 55, 0.22)',
+    gap: 8,
+  },
+  riwayahPickerLabel: {
+    fontFamily: FONTS.tajawal,
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#D4E2DC',
+  },
+  riwayahPillsGroup: {
+    flex: 1,
+    flexDirection: 'row',
+    gap: 6,
+  },
+  riwayahChoicePill: {
+    flex: 1,
+    paddingVertical: 6,
+    paddingHorizontal: 8,
+    borderRadius: 9,
+    backgroundColor: '#0E2921',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.08)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  riwayahChoicePillActive: {
+    backgroundColor: '#D4AF37',
+    borderColor: '#D4AF37',
+  },
+  riwayahChoiceText: {
+    fontFamily: FONTS.tajawal,
+    fontSize: 11.5,
+    fontWeight: '700',
+    color: '#8A9E96',
+  },
+  riwayahChoiceTextActive: {
+    color: '#0A221C',
   },
   trackIndexBadge: {
     width: 28,

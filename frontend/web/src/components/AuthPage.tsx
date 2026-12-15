@@ -3,7 +3,7 @@
 import React, { useState } from 'react';
 import {
   VERIFICATION_CODE_LENGTH,
-  getApiBaseUrl,
+  getWebGoogleAuthStartUrl,
   loginWithPasswordWeb,
   maskEmailAddress,
   registerWebAccount,
@@ -17,6 +17,7 @@ import { quranKareemCalligraphyUrl } from '../data/assets';
 interface AuthPageProps {
   lang: Language;
   initialMode?: 'login' | 'signup';
+  initialError?: string | null;
   onToggleLang: () => void;
   onAuthenticated: (user: UserProfile) => void;
   onBackToLanding?: () => void;
@@ -25,6 +26,7 @@ interface AuthPageProps {
 export const AuthPage: React.FC<AuthPageProps> = ({
   lang,
   initialMode = 'login',
+  initialError = null,
   onToggleLang,
   onAuthenticated,
   onBackToLanding,
@@ -35,7 +37,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
   const [username, setUsername] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [errorMessage, setErrorMessage] = useState<string | null>(initialError);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   // Email verification step after sign up
@@ -184,8 +186,8 @@ export const AuthPage: React.FC<AuthPageProps> = ({
   };
 
   const handleGoogleLogin = () => {
-    if (typeof window !== 'undefined') {
-      window.location.href = `${getApiBaseUrl()}/auth/google`;
+    if (typeof window !== 'undefined' && !isSubmitting) {
+      window.location.href = getWebGoogleAuthStartUrl();
     }
   };
 

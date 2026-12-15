@@ -1,5 +1,6 @@
-import React from 'react';
-import Svg, { Circle, Path, Polygon, Rect } from 'react-native-svg';
+import React, { useState } from 'react';
+import { Image, View } from 'react-native';
+import Svg, { Circle, Ellipse, Path, Polygon, Rect } from 'react-native-svg';
 
 interface IconProps {
   size?: number;
@@ -551,5 +552,169 @@ export const ChevronDownIcon: React.FC<IconProps> = ({ size = 16, color = '#D4AF
     <Path d="M6 9L12 15L18 9" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
   </Svg>
 );
+
+export const DragHandleIcon: React.FC<IconProps> = ({ size = 18, color = '#8A9E96' }) => (
+  <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+    <Circle cx="9" cy="6" r="1.6" fill={color} />
+    <Circle cx="15" cy="6" r="1.6" fill={color} />
+    <Circle cx="9" cy="12" r="1.6" fill={color} />
+    <Circle cx="15" cy="12" r="1.6" fill={color} />
+    <Circle cx="9" cy="18" r="1.6" fill={color} />
+    <Circle cx="15" cy="18" r="1.6" fill={color} />
+  </Svg>
+);
+
+export const MobileReciterPortrait: React.FC<{
+  imageUrl?: string;
+  portraitStyle: 'gulf' | 'azhari' | 'maghrebi';
+  size?: number;
+}> = ({ imageUrl, portraitStyle, size = 72 }) => {
+  const [imgFailed, setImgFailed] = useState(false);
+
+  if (imageUrl && !imgFailed) {
+    return (
+      <Image
+        source={{ uri: imageUrl }}
+        onError={() => setImgFailed(true)}
+        style={{ width: size, height: size }}
+        resizeMode="cover"
+      />
+    );
+  }
+
+  return (
+    <View
+      style={{
+        width: size,
+        height: size,
+        backgroundColor: '#133C30',
+        alignItems: 'center',
+        justifyContent: 'center',
+      }}
+    >
+      <Svg width={size} height={size} viewBox="0 0 160 160" fill="none">
+        <Circle
+          cx="80"
+          cy="80"
+          r="72"
+          stroke="#D4AF37"
+          strokeOpacity="0.18"
+          strokeWidth="1.5"
+        />
+        {portraitStyle === 'gulf' && (
+          <>
+            <Path
+              d="M42 66 C38 98, 32 128, 30 156 L130 156 C128 128, 122 98, 118 66 Z"
+              fill="#F4F1EA"
+            />
+            <Path
+              d="M20 160 C24 124, 44 108, 80 108 C116 108, 136 124, 140 160 Z"
+              fill="#1E1915"
+            />
+            <Path d="M62 108 L80 160 L98 108 Z" fill="#F7F5F0" />
+            <Path
+              d="M61 109 L75 160 M99 109 L85 160"
+              stroke="#D4AF37"
+              strokeWidth="2.5"
+            />
+          </>
+        )}
+        {portraitStyle === 'azhari' && (
+          <>
+            <Path
+              d="M22 160 C26 122, 46 106, 80 106 C114 106, 134 122, 138 160 Z"
+              fill="#19332B"
+            />
+            <Path d="M66 106 L80 152 L94 106 Z" fill="#F5F2EB" />
+            <Path
+              d="M65 106 L78 160 M95 106 L82 160"
+              stroke="#D4AF37"
+              strokeOpacity="0.55"
+              strokeWidth="1.8"
+            />
+          </>
+        )}
+        {portraitStyle === 'maghrebi' && (
+          <>
+            <Path
+              d="M22 160 C26 122, 46 106, 80 106 C114 106, 134 122, 138 160 Z"
+              fill="#EFECE4"
+            />
+            <Path d="M80 110 V160" stroke="#C8B273" strokeWidth="2" />
+            <Path
+              d="M66 107 Q80 120 94 107"
+              stroke="#C8B273"
+              strokeWidth="2"
+              fill="none"
+            />
+          </>
+        )}
+
+        <Rect x="69" y="92" width="22" height="18" rx="8" fill="#DFA987" />
+        <Ellipse cx="80" cy="72" rx="23" ry="26" fill="#EAC8A6" />
+
+        <Path
+          d="M57 74 C57 93, 67 103, 80 103 C93 103, 103 93, 103 74 C100 84, 91 91, 80 91 C69 91, 60 84, 57 74 Z"
+          fill="#2B241E"
+        />
+        <Path
+          d="M71 86 Q80 83 89 86"
+          stroke="#2B241E"
+          strokeWidth="2.4"
+          strokeLinecap="round"
+        />
+        <Path
+          d="M67 66 Q72 64 76 66"
+          stroke="#2B241E"
+          strokeWidth="2"
+          strokeLinecap="round"
+        />
+        <Path
+          d="M84 66 Q88 64 93 66"
+          stroke="#2B241E"
+          strokeWidth="2"
+          strokeLinecap="round"
+        />
+        <Circle cx="71.5" cy="71" r="2" fill="#1E1915" />
+        <Circle cx="88.5" cy="71" r="2" fill="#1E1915" />
+        <Path
+          d="M75 89 Q80 92 85 89"
+          stroke="#8C533E"
+          strokeWidth="1.8"
+          strokeLinecap="round"
+        />
+
+        {portraitStyle === 'gulf' && (
+          <>
+            <Path
+              d="M54 62 C54 41, 65 34, 80 34 C95 34, 106 41, 106 62 C102 55, 92 52, 80 52 C68 52, 58 55, 54 62 Z"
+              fill="#FFFFFF"
+            />
+            <Rect x="55" y="43" width="50" height="6.5" rx="3.2" fill="#181818" />
+            <Rect x="57" y="50" width="46" height="4.5" rx="2.2" fill="#262626" />
+          </>
+        )}
+        {portraitStyle === 'azhari' && (
+          <>
+            <Path
+              d="M56 58 C56 42, 66 36, 80 36 C94 36, 104 42, 104 58 Z"
+              fill="#991B1B"
+            />
+            <Rect x="54" y="48" width="52" height="11" rx="5.5" fill="#F8FAFC" />
+          </>
+        )}
+        {portraitStyle === 'maghrebi' && (
+          <>
+            <Path
+              d="M56 60 C56 43, 66 37, 80 37 C94 37, 104 43, 104 60 Z"
+              fill="#F8F5EE"
+            />
+            <Path d="M56 59 H104" stroke="#D4AF37" strokeWidth="2" />
+          </>
+        )}
+      </Svg>
+    </View>
+  );
+};
 
 

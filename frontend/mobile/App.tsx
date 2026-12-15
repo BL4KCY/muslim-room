@@ -1,12 +1,14 @@
 import React, { useState, useEffect } from 'react';
 import { SafeAreaView, StatusBar, StyleSheet, View, ActivityIndicator, Platform } from 'react-native';
 import { useFonts } from 'expo-font';
+import * as ExpoLinking from 'expo-linking';
 import { AuthScreen, MobileUser } from './src/screens/AuthScreen';
 import { HomeScreen } from './src/screens/HomeScreen';
 import { COLORS } from './src/theme/colors';
 import { MobileLanguage } from './src/i18n/translations';
 import {
   clearMobileSession,
+  completeGoogleCallbackUrlMobile,
   maskEmailMobile,
   restoreMobileSession,
 } from './src/services/api';
@@ -33,22 +35,50 @@ export default function App() {
 
   useEffect(() => {
     let cancelled = false;
-    restoreMobileSession()
-      .then((currentUser) => {
-        if (cancelled || !currentUser) return;
-        setUser({
-          id: String(currentUser.id),
-          displayName: currentUser.username,
-          maskedEmail: maskEmailMobile(currentUser.email),
-        });
-      })
-      .finally(() => {
-        if (!cancelled) {
-          setIsRestoringSession(false);
+
+    const handleDeepLinkUrl = async (incomingUrl: string | null) => {
+      if (!incomingUrl || !incomingUrl.includes('auth/google')) return false;
+      try {
+        const oauthUser = await completeGoogleCallbackUrlMobile(incomingUrl);
+        if (!cancelled && oauthUser) {
+          setUser({
+            id: String(oauthUser.id),
+            displayName: oauthUser.username,
+            maskedEmail: maskEmailMobile(oauthUser.email),
+          });
+          return true;
         }
-      });
+      } catch {
+        // Handled by AuthScreen when triggered via openAuthSessionAsync
+      }
+      return false;
+    };
+
+    (async () => {
+      const initialUrl = await ExpoLinking.getInitialURL().catch(() => null);
+      const handledByOAuth = await handleDeepLinkUrl(initialUrl);
+      if (!handledByOAuth) {
+        const currentUser = await restoreMobileSession();
+        if (!cancelled && currentUser) {
+          setUser({
+            id: String(currentUser.id),
+            displayName: currentUser.username,
+            maskedEmail: maskEmailMobile(currentUser.email),
+          });
+        }
+      }
+      if (!cancelled) {
+        setIsRestoringSession(false);
+      }
+    })();
+
+    const sub = ExpoLinking.addEventListener('url', (event) => {
+      void handleDeepLinkUrl(event.url);
+    });
+
     return () => {
       cancelled = true;
+      sub.remove();
     };
   }, []);
 

@@ -147,20 +147,6 @@ export const WEB_QURAN_SURAHS: WebSurahItem[] = [
 
 export const POPULAR_RECITERS: PopularReciter[] = [
   {
-    id: 'mishary-alafasy',
-    nameEn: 'Mishary Rashid Alafasy',
-    nameAr: 'مشاري راشد العفاسي',
-    nationalityEn: 'Kuwait',
-    nationalityAr: 'الكويت',
-    portraitStyle: 'gulf',
-    accentColor: '#1B5241',
-    defaultRiwayah: 'hafs',
-    hafsAudioBase: 'https://cdn.mp3quran.net/audio/mishary-alafasy/r1',
-    warshAudioBase: 'https://cdn.mp3quran.net/audio/mishary-alafasy/r1',
-    mp3ReciterId: 123,
-    mp3HafsMoshafId: 123,
-  },
-  {
     id: 'saud-al-shuraim',
     nameEn: 'Saud Al-Shuraim',
     nameAr: 'سعود الشريم',
@@ -314,6 +300,20 @@ export const POPULAR_RECITERS: PopularReciter[] = [
     mp3ReciterId: 14,
     mp3WarshMoshafId: 14,
   },
+  {
+    id: 'mishary-alafasy',
+    nameEn: 'Mishary Rashid Alafasy',
+    nameAr: 'مشاري راشد العفاسي',
+    nationalityEn: 'Kuwait',
+    nationalityAr: 'الكويت',
+    portraitStyle: 'gulf',
+    accentColor: '#1B5241',
+    defaultRiwayah: 'hafs',
+    hafsAudioBase: 'https://server8.mp3quran.net/afs',
+    warshAudioBase: 'https://server8.mp3quran.net/afs',
+    mp3ReciterId: 123,
+    mp3HafsMoshafId: 123,
+  },
 ];
 
 export interface MostListenedSurahItem {
@@ -436,14 +436,43 @@ export function formatSurahDuration(surah: WebSurahItem): string {
 }
 
 
-const MOBILE_EXTRA_RECITERS: Record<number, { nameEn: string; nameAr: string }> = {
-  86: { nameEn: 'Nasser Al-Qatami', nameAr: 'ناصر القطامي' },
-  5: { nameEn: 'Ahmed Al-Ajmi', nameAr: 'أحمد بن علي العجمي' },
-  54: { nameEn: 'Abdul Rahman Al-Sudais', nameAr: 'عبد الرحمن السديس' },
-  74: { nameEn: 'Ali Al-Hudhaify', nameAr: 'علي بن عبد الرحمن الحذيفي' },
-  12: { nameEn: 'Idrees Abkar', nameAr: 'إدريس أبكر' },
-  20: { nameEn: 'Khalid Al-Jalil', nameAr: 'خالد الجليل' },
+const MOBILE_EXTRA_RECITERS: Record<
+  number,
+  { nameEn: string; nameAr: string; audioBase: string }
+> = {
+  86: {
+    nameEn: 'Nasser Al-Qatami',
+    nameAr: 'ناصر القطامي',
+    audioBase: 'https://server6.mp3quran.net/qtm',
+  },
+  5: {
+    nameEn: 'Ahmed Al-Ajmi',
+    nameAr: 'أحمد بن علي العجمي',
+    audioBase: 'https://server10.mp3quran.net/ajm',
+  },
+  54: {
+    nameEn: 'Abdul Rahman Al-Sudais',
+    nameAr: 'عبد الرحمن السديس',
+    audioBase: 'https://server11.mp3quran.net/sds',
+  },
+  74: {
+    nameEn: 'Ali Al-Hudhaify',
+    nameAr: 'علي بن عبد الرحمن الحذيفي',
+    audioBase: 'https://server9.mp3quran.net/hthfi',
+  },
+  12: {
+    nameEn: 'Idrees Abkar',
+    nameAr: 'إدريس أبكر',
+    audioBase: 'https://server6.mp3quran.net/abkr',
+  },
+  20: {
+    nameEn: 'Khalid Al-Jalil',
+    nameAr: 'خالد الجليل',
+    audioBase: 'https://server10.mp3quran.net/jleel',
+  },
 };
+
+const KNOWN_WEB_WARSH_MOSHAF_IDS = new Set<number>([52, 120, 80, 16, 14]);
 
 export function resolveReciterMp3Target(
   reciter: PopularReciter,
@@ -490,7 +519,10 @@ export function resolveWebTrackDisplay(
   const found = POPULAR_RECITERS.find((r) => r.mp3ReciterId === reciterId);
   if (found) {
     const riwayah: RiwayahType =
-      found.mp3WarshMoshafId === moshafId ? 'warsh' : 'hafs';
+      found.mp3WarshMoshafId === moshafId ||
+      KNOWN_WEB_WARSH_MOSHAF_IDS.has(moshafId)
+        ? 'warsh'
+        : 'hafs';
     return {
       reciter: found,
       nameEn: found.nameEn,
@@ -503,6 +535,59 @@ export function resolveWebTrackDisplay(
     reciter: POPULAR_RECITERS[0],
     nameEn: extra ? extra.nameEn : fallbackReciterName,
     nameAr: extra ? extra.nameAr : fallbackReciterName,
-    riwayah: 'hafs',
+    riwayah: KNOWN_WEB_WARSH_MOSHAF_IDS.has(moshafId) ? 'warsh' : 'hafs',
+  };
+}
+
+export function resolveWebVoteTrackRef(
+  reciterId: number,
+  moshafId: number,
+  surahNumber: number
+): {
+  surah: WebSurahItem;
+  reciter: PopularReciter;
+  reciterNameEn: string;
+  reciterNameAr: string;
+  riwayah: RiwayahType;
+  audioUrl: string;
+} {
+  const surah =
+    WEB_QURAN_SURAHS.find((s) => s.number === surahNumber) ||
+    WEB_QURAN_SURAHS[0];
+  const padded = String(surah.number).padStart(3, '0');
+  const found = POPULAR_RECITERS.find((r) => r.mp3ReciterId === reciterId);
+  if (found) {
+    const riwayah: RiwayahType =
+      found.mp3WarshMoshafId === moshafId ||
+      KNOWN_WEB_WARSH_MOSHAF_IDS.has(moshafId)
+        ? 'warsh'
+        : 'hafs';
+    return {
+      surah,
+      reciter: found,
+      reciterNameEn: found.nameEn,
+      reciterNameAr: found.nameAr,
+      riwayah,
+      audioUrl: buildSurahAudioUrl(found, riwayah, surah.number),
+    };
+  }
+  const extra = MOBILE_EXTRA_RECITERS[reciterId];
+  if (extra) {
+    return {
+      surah,
+      reciter: POPULAR_RECITERS[0],
+      reciterNameEn: extra.nameEn,
+      reciterNameAr: extra.nameAr,
+      riwayah: 'hafs',
+      audioUrl: `${extra.audioBase}/${padded}.mp3`,
+    };
+  }
+  return {
+    surah,
+    reciter: POPULAR_RECITERS[0],
+    reciterNameEn: `Reciter #${reciterId}`,
+    reciterNameAr: `القارئ #${reciterId}`,
+    riwayah: KNOWN_WEB_WARSH_MOSHAF_IDS.has(moshafId) ? 'warsh' : 'hafs',
+    audioUrl: buildSurahAudioUrl(POPULAR_RECITERS[0], 'hafs', surah.number),
   };
 }

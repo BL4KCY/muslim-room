@@ -10,6 +10,7 @@
  */
 
 let inMemoryAccessToken: string | null = null;
+let inMemoryCsrfToken: string | null = null;
 let configuredServerUrl = 'https://api.quranroom.local/v1';
 
 const SESSION_DEVICE_ID = 'web-client-session-uuid-9f81c2';
@@ -51,6 +52,89 @@ export function getInMemoryToken(): string | null {
 
 export function clearSecureSession(): void {
   inMemoryAccessToken = null;
+}
+
+interface SessionRoutePayload {
+  authenticated?: boolean;
+  token?: string;
+  user?: WebCurrentUser;
+  csrfToken?: string;
+}
+
+async function ensureWebCsrfToken(): Promise<string | null> {
+  if (inMemoryCsrfToken) return inMemoryCsrfToken;
+  try {
+    const res = await fetch('/api/session', {
+      method: 'GET',
+      credentials: 'same-origin',
+      cache: 'no-store',
+    });
+    const data = (await res.json().catch(() => null)) as SessionRoutePayload | null;
+    if (typeof data?.csrfToken === 'string' && data.csrfToken.length > 0) {
+      inMemoryCsrfToken = data.csrfToken;
+      return inMemoryCsrfToken;
+    }
+  } catch {
+    // Ignore when running outside browser runtime
+  }
+  return null;
+}
+
+export async function persistWebSessionCookie(token: string): Promise<void> {
+  const csrf = await ensureWebCsrfToken();
+  if (!csrf) return;
+  await fetch('/api/session', {
+    method: 'POST',
+    credentials: 'same-origin',
+    cache: 'no-store',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-CSRF-Token': csrf,
+    },
+    body: JSON.stringify({ token }),
+  });
+}
+
+export async function restoreWebSession(): Promise<WebCurrentUser | null> {
+  try {
+    const res = await fetch('/api/session', {
+      method: 'GET',
+      credentials: 'same-origin',
+      cache: 'no-store',
+    });
+    const data = (await res.json().catch(() => null)) as SessionRoutePayload | null;
+    if (typeof data?.csrfToken === 'string' && data.csrfToken.length > 0) {
+      inMemoryCsrfToken = data.csrfToken;
+    }
+    if (
+      res.ok &&
+      data?.authenticated &&
+      typeof data.token === 'string' &&
+      data.user
+    ) {
+      setInMemoryToken(data.token);
+      return data.user;
+    }
+  } catch {
+    // Fail closed on network/session restore failure
+  }
+  setInMemoryToken(null);
+  return null;
+}
+
+export async function logoutWebSession(): Promise<void> {
+  const csrf = await ensureWebCsrfToken();
+  clearSecureSession();
+  try {
+    await fetch('/api/session', {
+      method: 'DELETE',
+      credentials: 'same-origin',
+      cache: 'no-store',
+      headers: csrf ? { 'X-CSRF-Token': csrf } : undefined,
+    });
+  } catch {
+    // Local memory token is already cleared
+  }
 }
 
 /**
@@ -280,6 +364,7 @@ export async function loginWithPasswordWeb(
   });
   const currentUser = await meRes.json().catch(() => null);
   if (!meRes.ok || !currentUser) {
+    setInMemoryToken(null);
     throw new WebApiError(
       meRes.status,
       extractApiError(
@@ -288,7 +373,110 @@ export async function loginWithPasswordWeb(
       )
     );
   }
+  await persistWebSessionCookie(tokenData.access_token).catch(() => {
+    // In-memory session remains active even if cookie persistence fails
+  });
   return currentUser as WebCurrentUser;
+}
+
+/**
+ * Returns the Web Google OAuth initiation path (`/api/v1/auth/google`),
+ * which proxies directly to FastAPI's existing `GET /api/v1/auth/google` and
+ * `GET /api/v1/auth/google/callback` endpoints.
+ */
+export function getWebGoogleAuthStartUrl(): string {
+  return '/api/v1/auth/google';
+}
+
+/**
+ * Validates an access token returned from Google OAuth against `GET /users/me`
+ * and persists the HttpOnly session cookie.
+ */
+export async function loginWithTokenWeb(
+  accessToken: string
+): Promise<WebCurrentUser> {
+  const cleanToken = accessToken.trim();
+  if (!cleanToken) {
+    throw new Error('Missing authentication token.');
+  }
+
+  setInMemoryToken(cleanToken);
+  const meRes = await fetch(`${getApiBaseUrl()}/users/me`, {
+    method: 'GET',
+    headers: buildRoadmapHeaders(),
+  });
+  const currentUser = await meRes.json().catch(() => null);
+  if (!meRes.ok || !currentUser) {
+    setInMemoryToken(null);
+    throw new WebApiError(
+      meRes.status,
+      extractApiError(
+        currentUser,
+        `Google sign-in verification failed (HTTP ${meRes.status})`
+      )
+    );
+  }
+  await persistWebSessionCookie(cleanToken).catch(() => {
+    // In-memory session remains active even if cookie persistence fails
+  });
+  return currentUser as WebCurrentUser;
+}
+
+/**
+ * Inspects the current browser URL after returning from `/api/v1/auth/google/callback`
+ * (handles any `#access_token` fragment or `?oauth_error` message and scrubs the URL).
+ */
+export async function completeWebGoogleCallbackFromUrl(): Promise<{
+  user: WebCurrentUser | null;
+  error?: string;
+}> {
+  if (typeof window === 'undefined') {
+    return { user: null };
+  }
+
+  const hashRaw = window.location.hash.startsWith('#')
+    ? window.location.hash.slice(1)
+    : window.location.hash;
+  const searchRaw = window.location.search.startsWith('?')
+    ? window.location.search.slice(1)
+    : window.location.search;
+
+  const params = new URLSearchParams(searchRaw);
+  const hashParams = new URLSearchParams(hashRaw);
+  hashParams.forEach((value, key) => {
+    params.set(key, value);
+  });
+
+  const accessToken = params.get('access_token');
+  const oauthError =
+    params.get('oauth_error') || params.get('error') || params.get('detail');
+
+  if (!accessToken && !oauthError) {
+    return { user: null };
+  }
+
+  window.history.replaceState({}, document.title, window.location.pathname);
+
+  if (oauthError) {
+    return { user: null, error: oauthError };
+  }
+
+  if (accessToken) {
+    try {
+      const user = await loginWithTokenWeb(accessToken);
+      return { user };
+    } catch (err) {
+      return {
+        user: null,
+        error:
+          err instanceof Error
+            ? err.message
+            : 'Google sign-in could not be completed.',
+      };
+    }
+  }
+
+  return { user: null };
 }
 
 export type WebPlaylistVisibility = 'public' | 'private';
@@ -641,6 +829,444 @@ export class WebPlaylistRealtimeClient {
         this.activePlaylistId = null;
       }
       this.callbacks.onAccessRevoked?.(playlistId);
+    }
+  }
+
+  private sendRaw(payload: Record<string, unknown>): void {
+    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+      try {
+        this.ws.send(JSON.stringify(payload));
+      } catch {
+        // Reconnect handles transient send errors.
+      }
+    }
+  }
+
+  private startHeartbeat(): void {
+    this.stopHeartbeat();
+    this.heartbeatTimer = setInterval(() => {
+      this.sendRaw({ type: 'heartbeat' });
+    }, WEB_WS_HEARTBEAT_MS);
+  }
+
+  private stopHeartbeat(): void {
+    if (this.heartbeatTimer) {
+      clearInterval(this.heartbeatTimer);
+      this.heartbeatTimer = null;
+    }
+  }
+
+  private scheduleReconnect(): void {
+    if (this.disposed || this.reconnectTimer) return;
+    const delay =
+      WEB_WS_RECONNECT_MS[
+      Math.min(this.reconnectAttempt, WEB_WS_RECONNECT_MS.length - 1)
+      ];
+    this.reconnectAttempt += 1;
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = null;
+      this.connect();
+    }, delay);
+  }
+
+  private cleanupSocketOnly(): void {
+    this.stopHeartbeat();
+    this.isAuthenticated = false;
+    if (this.ws) {
+      const old = this.ws;
+      this.ws = null;
+      old.onopen = null;
+      old.onmessage = null;
+      old.onclose = null;
+      old.onerror = null;
+      try {
+        old.close();
+      } catch {
+        // Ignore close error.
+      }
+    }
+  }
+}
+
+// ============================================================================
+// Community Rooms (Backend `/trackvote`) + Realtime `trackvote:<id>` rooms
+// ============================================================================
+
+export type WebVoteVisibility = 'public' | 'private';
+export type WebVoteLicense = 'everyone' | 'invited';
+
+export interface ApiWebTrackRef {
+  reciter_id: number;
+  moshaf_id: number;
+  surah_number: number;
+}
+
+export interface ApiWebVoteSuggestion extends ApiWebTrackRef {
+  id: number;
+  suggested_by: number | null;
+  suggested_by_username: string | null;
+  votes: number;
+  voted: boolean;
+}
+
+export interface ApiWebVoteEventSummary {
+  id: number;
+  owner_id: number;
+  name: string;
+  visibility: WebVoteVisibility;
+  vote_license: WebVoteLicense;
+  version: number;
+  is_member: boolean;
+  member_count: number;
+  next_track: ApiWebVoteSuggestion | null;
+  now_playing: ApiWebTrackRef | null;
+}
+
+export interface ApiWebVoteEventDetail extends ApiWebVoteEventSummary {
+  is_owner: boolean;
+  can_vote: boolean;
+  suggestions: ApiWebVoteSuggestion[];
+}
+
+export interface ApiWebVoteInviteOut {
+  user_id: number;
+  username: string | null;
+}
+
+function webVoteEventPath(eventId: number, suffix = ''): string {
+  return `/trackvote/${encodeURIComponent(String(eventId))}${suffix}`;
+}
+
+export function listWebVoteEvents(): Promise<ApiWebVoteEventSummary[]> {
+  return webPlaylistRequest<ApiWebVoteEventSummary[]>('GET', '/trackvote');
+}
+
+export function getWebVoteEvent(eventId: number): Promise<ApiWebVoteEventDetail> {
+  return webPlaylistRequest<ApiWebVoteEventDetail>('GET', webVoteEventPath(eventId));
+}
+
+export function createWebVoteEvent(payload: {
+  name: string;
+  visibility: WebVoteVisibility;
+  vote_license: WebVoteLicense;
+}): Promise<ApiWebVoteEventDetail> {
+  return webPlaylistRequest<ApiWebVoteEventDetail>('POST', '/trackvote', payload);
+}
+
+export function updateWebVoteEvent(
+  eventId: number,
+  payload: {
+    name?: string;
+    visibility?: WebVoteVisibility;
+    vote_license?: WebVoteLicense;
+  }
+): Promise<ApiWebVoteEventDetail> {
+  return webPlaylistRequest<ApiWebVoteEventDetail>(
+    'PATCH',
+    webVoteEventPath(eventId),
+    payload
+  );
+}
+
+export function deleteWebVoteEvent(eventId: number): Promise<void> {
+  return webPlaylistRequest<void>('DELETE', webVoteEventPath(eventId));
+}
+
+export function joinWebVoteEvent(eventId: number): Promise<ApiWebVoteEventDetail> {
+  return webPlaylistRequest<ApiWebVoteEventDetail>(
+    'PUT',
+    webVoteEventPath(eventId, '/join')
+  );
+}
+
+export function leaveWebVoteEvent(eventId: number): Promise<void> {
+  return webPlaylistRequest<void>('DELETE', webVoteEventPath(eventId, '/join'));
+}
+
+export function listWebVoteEventInvites(
+  eventId: number
+): Promise<ApiWebVoteInviteOut[]> {
+  return webPlaylistRequest<ApiWebVoteInviteOut[]>(
+    'GET',
+    webVoteEventPath(eventId, '/invites')
+  );
+}
+
+export function inviteToWebVoteEvent(
+  eventId: number,
+  username: string
+): Promise<ApiWebVoteInviteOut> {
+  return webPlaylistRequest<ApiWebVoteInviteOut>(
+    'PUT',
+    webVoteEventPath(eventId, '/invites'),
+    { username: username.trim() }
+  );
+}
+
+export function removeWebVoteEventInvite(
+  eventId: number,
+  guestId: number
+): Promise<void> {
+  return webPlaylistRequest<void>(
+    'DELETE',
+    webVoteEventPath(eventId, `/invites/${encodeURIComponent(String(guestId))}`)
+  );
+}
+
+export function suggestWebVoteTrack(
+  eventId: number,
+  track: ApiWebTrackRef
+): Promise<ApiWebVoteEventDetail> {
+  return webPlaylistRequest<ApiWebVoteEventDetail>(
+    'POST',
+    webVoteEventPath(eventId, '/suggestions'),
+    track
+  );
+}
+
+export function removeWebVoteSuggestion(
+  eventId: number,
+  suggestionId: number
+): Promise<ApiWebVoteEventDetail> {
+  return webPlaylistRequest<ApiWebVoteEventDetail>(
+    'DELETE',
+    webVoteEventPath(
+      eventId,
+      `/suggestions/${encodeURIComponent(String(suggestionId))}`
+    )
+  );
+}
+
+export function voteWebSuggestion(
+  eventId: number,
+  suggestionId: number
+): Promise<ApiWebVoteEventDetail> {
+  return webPlaylistRequest<ApiWebVoteEventDetail>(
+    'PUT',
+    webVoteEventPath(
+      eventId,
+      `/suggestions/${encodeURIComponent(String(suggestionId))}/vote`
+    )
+  );
+}
+
+export function unvoteWebSuggestion(
+  eventId: number,
+  suggestionId: number
+): Promise<ApiWebVoteEventDetail> {
+  return webPlaylistRequest<ApiWebVoteEventDetail>(
+    'DELETE',
+    webVoteEventPath(
+      eventId,
+      `/suggestions/${encodeURIComponent(String(suggestionId))}/vote`
+    )
+  );
+}
+
+export function advanceWebVoteEvent(
+  eventId: number
+): Promise<ApiWebVoteEventDetail> {
+  return webPlaylistRequest<ApiWebVoteEventDetail>(
+    'POST',
+    webVoteEventPath(eventId, '/advance')
+  );
+}
+
+export interface WebVoteRoomPlaybackSync extends ApiWebTrackRef {
+  position_sec: number;
+  playing: boolean;
+  sent_at_ms: number;
+}
+
+function parseWebVoteRoom(room: unknown): number | null {
+  if (typeof room !== 'string' || !room.startsWith('trackvote:')) return null;
+  const raw = room.slice('trackvote:'.length);
+  if (!/^\d{1,9}$/.test(raw)) return null;
+  const num = Number(raw);
+  return Number.isInteger(num) && num > 0 ? num : null;
+}
+
+function parseWebPlaybackSync(data: unknown): WebVoteRoomPlaybackSync | null {
+  if (!data || typeof data !== 'object') return null;
+  const d = data as Record<string, unknown>;
+  if (d.kind !== 'playback') return null;
+  const isInt = (v: unknown, min: number, max: number) =>
+    typeof v === 'number' && Number.isInteger(v) && v >= min && v <= max;
+  if (
+    !isInt(d.reciter_id, 1, 1_000_000) ||
+    !isInt(d.moshaf_id, 1, 1_000_000) ||
+    !isInt(d.surah_number, 1, 114) ||
+    typeof d.position_sec !== 'number' ||
+    !Number.isFinite(d.position_sec) ||
+    d.position_sec < 0 ||
+    d.position_sec > 6 * 3600 ||
+    typeof d.playing !== 'boolean' ||
+    typeof d.sent_at_ms !== 'number' ||
+    !Number.isFinite(d.sent_at_ms)
+  ) {
+    return null;
+  }
+  return {
+    reciter_id: d.reciter_id as number,
+    moshaf_id: d.moshaf_id as number,
+    surah_number: d.surah_number as number,
+    position_sec: d.position_sec,
+    playing: d.playing,
+    sent_at_ms: d.sent_at_ms,
+  };
+}
+
+export interface WebVoteRoomRealtimeCallbacks {
+  onEventUpdated?: (event: {
+    eventId: number;
+    version: number;
+    action: string;
+  }) => void;
+  onAccessRevoked?: (eventId: number) => void;
+  onPlaybackSync?: (eventId: number, sync: WebVoteRoomPlaybackSync) => void;
+  onReconnected?: () => void;
+}
+
+export class WebVoteRoomRealtimeClient {
+  private ws: WebSocket | null = null;
+  private isAuthenticated = false;
+  private disposed = false;
+  private activeEventId: number | null = null;
+  private reconnectAttempt = 0;
+  private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
+  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private hasConnectedOnce = false;
+  private callbacks: WebVoteRoomRealtimeCallbacks;
+
+  constructor(callbacks: WebVoteRoomRealtimeCallbacks) {
+    this.callbacks = callbacks;
+  }
+
+  connect(): void {
+    if (this.disposed || typeof window === 'undefined') return;
+    if (!getInMemoryToken()) return;
+    this.cleanupSocketOnly();
+
+    let socket: WebSocket;
+    try {
+      socket = new WebSocket(getWebWsRoomsUrl());
+    } catch {
+      this.scheduleReconnect();
+      return;
+    }
+    this.ws = socket;
+
+    socket.onopen = () => {
+      if (this.disposed || this.ws !== socket) return;
+      const token = getInMemoryToken();
+      if (!token) {
+        this.dispose();
+        return;
+      }
+      this.sendRaw({ type: 'auth', token });
+    };
+
+    socket.onmessage = (event) => {
+      if (
+        this.disposed ||
+        this.ws !== socket ||
+        typeof event.data !== 'string'
+      ) {
+        return;
+      }
+      let msg: Record<string, unknown>;
+      try {
+        msg = JSON.parse(event.data) as Record<string, unknown>;
+      } catch {
+        return;
+      }
+      this.handleMessage(msg);
+    };
+
+    socket.onclose = () => {
+      if (this.ws !== socket) return;
+      this.stopHeartbeat();
+      this.isAuthenticated = false;
+      this.ws = null;
+      if (!this.disposed) this.scheduleReconnect();
+    };
+
+    socket.onerror = () => {
+      // onclose handles reconnect backoff.
+    };
+  }
+
+  watchEvent(eventId: number | null): void {
+    const prevId = this.activeEventId;
+    if (prevId === eventId) return;
+    if (prevId !== null && this.isAuthenticated) {
+      this.sendRaw({ type: 'leave', room: `trackvote:${prevId}` });
+    }
+    this.activeEventId = eventId;
+    if (eventId !== null && this.isAuthenticated) {
+      this.sendRaw({ type: 'join', room: `trackvote:${eventId}` });
+    }
+  }
+
+  sendPlaybackSync(
+    eventId: number,
+    sync: Omit<WebVoteRoomPlaybackSync, 'sent_at_ms'>
+  ): void {
+    if (!this.isAuthenticated || this.activeEventId !== eventId) return;
+    this.sendRaw({
+      type: 'message',
+      room: `trackvote:${eventId}`,
+      data: { kind: 'playback', ...sync, sent_at_ms: Date.now() },
+    });
+  }
+
+  dispose(): void {
+    this.disposed = true;
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+    this.cleanupSocketOnly();
+  }
+
+  private handleMessage(msg: Record<string, unknown>): void {
+    const type = msg.type;
+    if (type === 'authenticated') {
+      this.isAuthenticated = true;
+      this.reconnectAttempt = 0;
+      this.startHeartbeat();
+      if (this.activeEventId !== null) {
+        this.sendRaw({
+          type: 'join',
+          room: `trackvote:${this.activeEventId}`,
+        });
+      }
+      if (this.hasConnectedOnce) this.callbacks.onReconnected?.();
+      this.hasConnectedOnce = true;
+      return;
+    }
+    if (type === 'ping') {
+      this.sendRaw({ type: 'heartbeat' });
+      return;
+    }
+    const eventId = parseWebVoteRoom(msg.room);
+    if (eventId === null) return;
+
+    if (type === 'trackvote.updated') {
+      const version = typeof msg.version === 'number' ? msg.version : 0;
+      const data = (msg.data as Record<string, unknown> | undefined) || {};
+      const action = typeof data.action === 'string' ? data.action : 'updated';
+      this.callbacks.onEventUpdated?.({ eventId, version, action });
+      return;
+    }
+    if (type === 'access_revoked') {
+      if (this.activeEventId === eventId) this.activeEventId = null;
+      this.callbacks.onAccessRevoked?.(eventId);
+      return;
+    }
+    if (type === 'message') {
+      const sync = parseWebPlaybackSync(msg.data);
+      if (sync) this.callbacks.onPlaybackSync?.(eventId, sync);
     }
   }
 
