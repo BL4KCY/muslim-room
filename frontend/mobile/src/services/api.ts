@@ -3,13 +3,38 @@
  *
  * Security Compliance:
  * - Never writes JWTs to unencrypted AsyncStorage.
- * - Keeps short-lived access token in memory (ready for Keychain / Expo SecureStore).
+ * - Persists encrypted access token in OS Keychain / Keystore via expo-secure-store and caches it in memory.
  * - Automatically attaches Roadmap Step 0 headers:
  *   X-Platform, X-Device, X-App-Version, X-Request-Id
  * - Masks PII before displaying user emails.
  */
 
 import { Platform } from 'react-native';
+import * as SecureStore from 'expo-secure-store';
+import * as ExpoLinking from 'expo-linking';
+import * as WebBrowser from 'expo-web-browser';
+import * as ImagePicker from 'expo-image-picker';
+import * as Notifications from 'expo-notifications';
+import { File, Paths } from 'expo-file-system';
+
+WebBrowser.maybeCompleteAuthSession();
+
+if (Platform.OS !== 'web') {
+  try {
+    Notifications.setNotificationHandler({
+      handleNotification: async () => ({
+        shouldShowBanner: true,
+        shouldShowList: true,
+        shouldPlaySound: true,
+        shouldSetBadge: false,
+      }),
+    });
+  } catch {
+    // Ignore notification handler init errors on unsupported runtimes
+  }
+}
+
+const SECURE_STORE_TOKEN_KEY = 'quran_room_access_token';
 
 let mobileAccessToken: string | null = null;
 let mobileServerUrl = 'https://api.quranroom.local/v1';
@@ -47,8 +72,31 @@ export function setMobileAuthToken(token: string | null): void {
   mobileAccessToken = token;
 }
 
+export async function persistMobileAuthToken(token: string | null): Promise<void> {
+  mobileAccessToken = token;
+  if (Platform.OS === 'web') return;
+  try {
+    if (token) {
+      await SecureStore.setItemAsync(SECURE_STORE_TOKEN_KEY, token);
+    } else {
+      await SecureStore.deleteItemAsync(SECURE_STORE_TOKEN_KEY);
+    }
+  } catch {
+    // Keep in-memory state if hardware keystore is unavailable
+  }
+}
+
+export function getMobileAuthToken(): string | null {
+  return mobileAccessToken;
+}
+
 export function clearMobileSession(): void {
   mobileAccessToken = null;
+  if (Platform.OS !== 'web') {
+    void SecureStore.deleteItemAsync(SECURE_STORE_TOKEN_KEY).catch(() => {
+      // Ignore deletion failure when key does not exist
+    });
+  }
 }
 
 export function maskEmailMobile(email: string): string {
@@ -104,14 +152,15 @@ export interface MobileCurrentUser {
 }
 
 /**
- * Exchanges username/password for an access token (kept in memory only),
- * then fetches the authenticated user's profile.
+ * Exchanges username/password for an access token, verifies the user profile,
+ * and persists the JWT in expo-secure-store.
  */
 export async function loginMobile(
   username: string,
   password: string
 ): Promise<MobileCurrentUser> {
   const apiBaseUrl = getMobileApiBaseUrl();
+  const platform = Platform.OS === 'ios' ? 'ios' : 'android';
   const formBody = new URLSearchParams();
   formBody.append('username', username);
   formBody.append('password', password);
@@ -119,7 +168,7 @@ export async function loginMobile(
   const tokenRes = await fetch(`${apiBaseUrl}/auth/token`, {
     method: 'POST',
     headers: {
-      ...buildMobileHeaders(),
+      ...buildMobileHeaders(platform),
       'Content-Type': 'application/x-www-form-urlencoded',
     },
     body: formBody.toString(),
@@ -135,10 +184,11 @@ export async function loginMobile(
 
   const meRes = await fetch(`${apiBaseUrl}/users/me`, {
     method: 'GET',
-    headers: buildMobileHeaders(),
+    headers: buildMobileHeaders(platform),
   });
   const currentUser = await meRes.json().catch(() => null);
   if (!meRes.ok || !currentUser) {
+    setMobileAuthToken(null);
     throw new Error(
       extractMobileApiError(
         currentUser,
@@ -146,18 +196,164 @@ export async function loginMobile(
       )
     );
   }
+
+  await persistMobileAuthToken(tokenData.access_token);
   return currentUser as MobileCurrentUser;
+}
+
+/**
+ * Validates an access token against GET /users/me and persists it in expo-secure-store.
+ */
+export async function loginWithTokenMobile(
+  accessToken: string
+): Promise<MobileCurrentUser> {
+  const cleanToken = accessToken.trim();
+  if (!cleanToken) {
+    throw new Error('Missing authentication token.');
+  }
+
+  const platform = Platform.OS === 'ios' ? 'ios' : 'android';
+  setMobileAuthToken(cleanToken);
+
+  const meRes = await fetch(`${getMobileApiBaseUrl()}/users/me`, {
+    method: 'GET',
+    headers: buildMobileHeaders(platform),
+  });
+  const currentUser = await meRes.json().catch(() => null);
+  if (!meRes.ok || !currentUser) {
+    setMobileAuthToken(null);
+    throw new Error(
+      extractMobileApiError(
+        currentUser,
+        `Google sign-in verification failed (HTTP ${meRes.status})`
+      )
+    );
+  }
+
+  await persistMobileAuthToken(cleanToken);
+  return currentUser as MobileCurrentUser;
+}
+
+function extractOAuthCallbackParams(rawUrl: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  const hashIdx = rawUrl.indexOf('#');
+  const queryIdx = rawUrl.indexOf('?');
+
+  if (queryIdx !== -1) {
+    const queryEnd = hashIdx !== -1 && hashIdx > queryIdx ? hashIdx : rawUrl.length;
+    const queryParams = new URLSearchParams(rawUrl.slice(queryIdx + 1, queryEnd));
+    queryParams.forEach((v, k) => {
+      out[k] = v;
+    });
+  }
+
+  if (hashIdx !== -1) {
+    const hashParams = new URLSearchParams(rawUrl.slice(hashIdx + 1));
+    hashParams.forEach((v, k) => {
+      out[k] = v;
+    });
+  }
+
+  return out;
+}
+
+/**
+ * Completes a Google OAuth redirect URL returned to the mobile app
+ * (`#access_token` fragment or `?oauth_error`).
+ */
+export async function completeGoogleCallbackUrlMobile(
+  callbackUrl: string
+): Promise<MobileCurrentUser | null> {
+  if (!callbackUrl || !callbackUrl.includes('auth/google')) {
+    return null;
+  }
+
+  const params = extractOAuthCallbackParams(callbackUrl);
+  const oauthError = params.oauth_error || params.error || params.detail;
+  if (oauthError) {
+    throw new Error(oauthError);
+  }
+
+  if (params.access_token) {
+    return loginWithTokenMobile(params.access_token);
+  }
+
+  return null;
+}
+
+/**
+ * Launches the backend Google OAuth flow (`/api/v1/auth/google`) in an in-app
+ * secure browser session and completes sign-in upon redirect back.
+ */
+export async function signInWithGoogleMobile(): Promise<MobileCurrentUser | null> {
+  const redirectTo = ExpoLinking.createURL('auth/google');
+  const rawOAuthBase = (
+    process.env.EXPO_PUBLIC_OAUTH_URL || getMobileApiBaseUrl()
+  ).replace(/\/+$/, '');
+  const oauthApiBase = rawOAuthBase.endsWith('/api/v1')
+    ? rawOAuthBase
+    : `${rawOAuthBase}/api/v1`;
+
+  const authUrl = `${oauthApiBase}/auth/google?redirect_to=${encodeURIComponent(
+    redirectTo
+  )}`;
+
+  const result = await WebBrowser.openAuthSessionAsync(authUrl, redirectTo);
+  if (result.type !== 'success' || !result.url) {
+    return null;
+  }
+
+  const user = await completeGoogleCallbackUrlMobile(result.url);
+  if (!user) {
+    throw new Error('Google sign-in did not return a session token.');
+  }
+  return user;
+}
+
+/**
+ * Restores a previously saved JWT from expo-secure-store on app launch
+ * and validates it against GET /users/me. Purges expired/invalid tokens.
+ */
+export async function restoreMobileSession(): Promise<MobileCurrentUser | null> {
+  if (Platform.OS === 'web') return null;
+  try {
+    const storedToken = await SecureStore.getItemAsync(SECURE_STORE_TOKEN_KEY);
+    if (!storedToken) {
+      mobileAccessToken = null;
+      return null;
+    }
+
+    setMobileAuthToken(storedToken);
+    const platform = Platform.OS === 'ios' ? 'ios' : 'android';
+    const meRes = await fetch(`${getMobileApiBaseUrl()}/users/me`, {
+      method: 'GET',
+      headers: buildMobileHeaders(platform),
+    });
+
+    if (meRes.status === 401 || meRes.status === 403) {
+      await persistMobileAuthToken(null);
+      return null;
+    }
+
+    const currentUser = await meRes.json().catch(() => null);
+    if (!meRes.ok || !currentUser) {
+      setMobileAuthToken(null);
+      return null;
+    }
+
+    return currentUser as MobileCurrentUser;
+  } catch {
+    setMobileAuthToken(null);
+    return null;
+  }
 }
 
 /** Verification codes generated by the backend are 8 digits. */
 export const VERIFICATION_CODE_LENGTH = 8;
 
 /**
- * Submits the email verification code received after signup.
- * TODO(security): the backend exposes this as GET with the code in the query
- * string (so it can double as an email link). Prefer a POST-body endpoint for
- * in-app submission so codes don't land in server/proxy logs, and add backend
- * rate limiting to prevent brute forcing the code.
+ * Submits the email verification code received after signup via POST body
+ * so verification codes never appear in URL query strings or proxy logs.
  */
 export async function verifyEmailMobile(userId: number, code: string): Promise<void> {
   if (!Number.isInteger(userId) || userId <= 0) {
@@ -167,15 +363,1669 @@ export async function verifyEmailMobile(userId: number, code: string): Promise<v
     throw new Error('Invalid verification code format.');
   }
 
-  const query = new URLSearchParams({ code }).toString();
+  const platform = Platform.OS === 'ios' ? 'ios' : 'android';
   const res = await fetch(
-    `${getMobileApiBaseUrl()}/users/${encodeURIComponent(String(userId))}/verify?${query}`,
-    { method: 'GET', headers: buildMobileHeaders() }
+    `${getMobileApiBaseUrl()}/users/${encodeURIComponent(String(userId))}/verify`,
+    {
+      method: 'POST',
+      headers: buildMobileHeaders(platform),
+      body: JSON.stringify({ code }),
+    }
   );
   const data = await res.json().catch(() => null);
   if (!res.ok) {
     throw new Error(
       extractMobileApiError(data, `Verification failed (HTTP ${res.status})`)
     );
+  }
+}
+
+
+// ============================================================================
+// Playlists REST API & WebSocket URL Helpers
+// ============================================================================
+
+export type PlaylistVisibility = 'public' | 'private';
+export type PlaylistEditLicense = 'everyone' | 'invited';
+
+export interface ApiPlaylistSummary {
+  id: number;
+  owner_id: number;
+  name: string;
+  visibility: PlaylistVisibility;
+  edit_license: PlaylistEditLicense;
+  version: number;
+  is_member: boolean;
+  member_count: number;
+}
+
+export interface ApiTrackOut {
+  id: number;
+  reciter_id: number;
+  moshaf_id: number;
+  surah_number: number;
+  title: string;
+  reciter_name: string;
+  audio_url: string;
+  position: number;
+  added_by: number | null;
+  added_by_username: string | null;
+}
+
+export interface ApiPlaylistDetail extends ApiPlaylistSummary {
+  is_owner: boolean;
+  can_edit: boolean;
+  tracks: ApiTrackOut[];
+}
+
+export interface ApiInviteOut {
+  user_id: number;
+  username: string | null;
+  can_edit: boolean;
+}
+
+export class MobileApiError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+export function getMobileWsRoomsUrl(): string {
+  const httpBase = getMobileApiBaseUrl();
+  const wsBase = httpBase.startsWith('https://')
+    ? `wss://${httpBase.slice('https://'.length)}`
+    : httpBase.startsWith('http://')
+      ? `ws://${httpBase.slice('http://'.length)}`
+      : httpBase;
+  return `${wsBase}/ws/rooms`;
+}
+
+async function mobilePlaylistRequest<T>(
+  method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
+  path: string,
+  body?: unknown
+): Promise<T> {
+  const platform = Platform.OS === 'ios' ? 'ios' : 'android';
+  const headers = buildMobileHeaders(platform);
+  if (body === undefined) {
+    delete headers['Content-Type'];
+  }
+
+  const res = await fetch(`${getMobileApiBaseUrl()}${path}`, {
+    method,
+    headers,
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+
+  if (res.status === 204) {
+    return undefined as T;
+  }
+
+  const data = await res.json().catch(() => null);
+  if (!res.ok) {
+    if (res.status === 401) {
+      clearMobileSession();
+    }
+    throw new MobileApiError(
+      res.status,
+      extractMobileApiError(data, `Request failed (HTTP ${res.status})`)
+    );
+  }
+  return data as T;
+}
+
+export function listPlaylistsMobile(): Promise<ApiPlaylistSummary[]> {
+  return mobilePlaylistRequest<ApiPlaylistSummary[]>('GET', '/playlists');
+}
+
+export function getPlaylistMobile(playlistId: number): Promise<ApiPlaylistDetail> {
+  return mobilePlaylistRequest<ApiPlaylistDetail>(
+    'GET',
+    `/playlists/${encodeURIComponent(String(playlistId))}`
+  );
+}
+
+export function createPlaylistMobile(payload: {
+  name: string;
+  visibility: PlaylistVisibility;
+  edit_license: PlaylistEditLicense;
+}): Promise<ApiPlaylistDetail> {
+  return mobilePlaylistRequest<ApiPlaylistDetail>('POST', '/playlists', payload);
+}
+
+export function updatePlaylistMobile(
+  playlistId: number,
+  payload: {
+    name?: string;
+    visibility?: PlaylistVisibility;
+    edit_license?: PlaylistEditLicense;
+  }
+): Promise<ApiPlaylistDetail> {
+  return mobilePlaylistRequest<ApiPlaylistDetail>(
+    'PATCH',
+    `/playlists/${encodeURIComponent(String(playlistId))}`,
+    payload
+  );
+}
+
+export function deletePlaylistMobile(playlistId: number): Promise<void> {
+  return mobilePlaylistRequest<void>(
+    'DELETE',
+    `/playlists/${encodeURIComponent(String(playlistId))}`
+  );
+}
+
+export function joinPlaylistMobile(playlistId: number): Promise<ApiPlaylistDetail> {
+  return mobilePlaylistRequest<ApiPlaylistDetail>(
+    'PUT',
+    `/playlists/${encodeURIComponent(String(playlistId))}/join`
+  );
+}
+
+export function leavePlaylistMobile(playlistId: number): Promise<void> {
+  return mobilePlaylistRequest<void>(
+    'DELETE',
+    `/playlists/${encodeURIComponent(String(playlistId))}/join`
+  );
+}
+
+export function listPlaylistInvitesMobile(playlistId: number): Promise<ApiInviteOut[]> {
+  return mobilePlaylistRequest<ApiInviteOut[]>(
+    'GET',
+    `/playlists/${encodeURIComponent(String(playlistId))}/invites`
+  );
+}
+
+export function setPlaylistInviteMobile(
+  playlistId: number,
+  payload: { username: string; can_edit: boolean }
+): Promise<ApiInviteOut> {
+  return mobilePlaylistRequest<ApiInviteOut>(
+    'PUT',
+    `/playlists/${encodeURIComponent(String(playlistId))}/invites`,
+    payload
+  );
+}
+
+export function removePlaylistInviteMobile(
+  playlistId: number,
+  guestId: number
+): Promise<void> {
+  return mobilePlaylistRequest<void>(
+    'DELETE',
+    `/playlists/${encodeURIComponent(String(playlistId))}/invites/${encodeURIComponent(String(guestId))}`
+  );
+}
+
+export function addPlaylistTrackMobile(
+  playlistId: number,
+  payload: { reciter_id: number; moshaf_id: number; surah_number: number }
+): Promise<ApiPlaylistDetail> {
+  return mobilePlaylistRequest<ApiPlaylistDetail>(
+    'POST',
+    `/playlists/${encodeURIComponent(String(playlistId))}/tracks`,
+    payload
+  );
+}
+
+export function removePlaylistTrackMobile(
+  playlistId: number,
+  trackId: number
+): Promise<ApiPlaylistDetail> {
+  return mobilePlaylistRequest<ApiPlaylistDetail>(
+    'DELETE',
+    `/playlists/${encodeURIComponent(String(playlistId))}/tracks/${encodeURIComponent(String(trackId))}`
+  );
+}
+
+export function movePlaylistTrackMobile(
+  playlistId: number,
+  trackId: number,
+  afterTrackId: number | null
+): Promise<ApiPlaylistDetail> {
+  return mobilePlaylistRequest<ApiPlaylistDetail>(
+    'POST',
+    `/playlists/${encodeURIComponent(String(playlistId))}/tracks/${encodeURIComponent(String(trackId))}/move`,
+    { after_track_id: afterTrackId }
+  );
+}
+
+/**
+ * Fetches the visible playlist summaries in server order (owned & joined first)
+ * and hydrates each item via GET /playlists/{id} so cards have full track lists,
+ * track counts, is_owner, and can_edit immediately.
+ */
+export async function listPlaylistDetailsMobile(): Promise<ApiPlaylistDetail[]> {
+  const summaries = await listPlaylistsMobile();
+  const details = await Promise.all(
+    summaries.map(async (summary) => {
+      try {
+        return await getPlaylistMobile(summary.id);
+      } catch {
+        return {
+          ...summary,
+          is_owner: false,
+          can_edit: summary.edit_license === 'everyone',
+          tracks: [],
+        } satisfies ApiPlaylistDetail;
+      }
+    })
+  );
+  return details;
+}
+
+// ============================================================================
+// Playlists Real-time WebSocket Room Client (/api/v1/ws/rooms)
+// ============================================================================
+
+export interface PlaylistUpdatedEvent {
+  playlistId: number;
+  version: number;
+  action: string;
+}
+
+export interface PlaylistRealtimeCallbacks {
+  onPlaylistUpdated?: (event: PlaylistUpdatedEvent) => void;
+  onAccessRevoked?: (playlistId: number) => void;
+  onReconnected?: () => void;
+}
+
+const WS_HEARTBEAT_INTERVAL_MS = 25_000;
+const WS_RECONNECT_DELAYS_MS = [2_000, 5_000, 10_000, 20_000, 40_000];
+
+function parsePlaylistRoom(room: unknown): number | null {
+  if (typeof room !== 'string' || !room.startsWith('playlist:')) return null;
+  const rawId = room.slice('playlist:'.length);
+  if (!/^\d+$/.test(rawId)) return null;
+  const parsed = Number(rawId);
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
+}
+
+function formatPlaylistRoom(playlistId: number): string {
+  return `playlist:${playlistId}`;
+}
+
+export class PlaylistRealtimeClient {
+  private ws: WebSocket | null = null;
+  private isAuthenticated = false;
+  private disposed = false;
+  private activePlaylistId: number | null = null;
+  private reconnectAttempt = 0;
+  private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
+  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private callbacks: PlaylistRealtimeCallbacks;
+  private hasConnectedOnce = false;
+
+  constructor(callbacks: PlaylistRealtimeCallbacks) {
+    this.callbacks = callbacks;
+  }
+
+  connect(): void {
+    if (this.disposed) return;
+    const token = getMobileAuthToken();
+    if (!token) return;
+
+    this.cleanupSocketOnly();
+
+    let socket: WebSocket;
+    try {
+      socket = new WebSocket(getMobileWsRoomsUrl());
+    } catch {
+      this.scheduleReconnect();
+      return;
+    }
+
+    this.ws = socket;
+
+    socket.onopen = () => {
+      if (this.disposed || this.ws !== socket) return;
+      const currentToken = getMobileAuthToken();
+      if (!currentToken) {
+        this.dispose();
+        return;
+      }
+      this.sendRaw({ type: 'auth', token: currentToken });
+    };
+
+    socket.onmessage = (event) => {
+      if (this.disposed || this.ws !== socket || typeof event.data !== 'string') {
+        return;
+      }
+      let msg: Record<string, unknown>;
+      try {
+        msg = JSON.parse(event.data) as Record<string, unknown>;
+      } catch {
+        return;
+      }
+      this.handleMessage(msg);
+    };
+
+    socket.onclose = () => {
+      if (this.ws !== socket) return;
+      this.stopHeartbeat();
+      this.isAuthenticated = false;
+      this.ws = null;
+      if (!this.disposed) {
+        this.scheduleReconnect();
+      }
+    };
+
+    socket.onerror = () => {
+      // onclose handles reconnect backoff.
+    };
+  }
+
+  watchPlaylist(playlistId: number | null): void {
+    const prevId = this.activePlaylistId;
+    if (prevId === playlistId) return;
+
+    if (prevId !== null && this.isAuthenticated) {
+      this.sendRaw({ type: 'leave', room: formatPlaylistRoom(prevId) });
+    }
+
+    this.activePlaylistId = playlistId;
+
+    if (playlistId !== null && this.isAuthenticated) {
+      this.sendRaw({ type: 'join', room: formatPlaylistRoom(playlistId) });
+    }
+  }
+
+  dispose(): void {
+    this.disposed = true;
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+    this.cleanupSocketOnly();
+  }
+
+  private handleMessage(msg: Record<string, unknown>): void {
+    const type = msg.type;
+
+    if (type === 'authenticated') {
+      this.isAuthenticated = true;
+      this.reconnectAttempt = 0;
+      this.startHeartbeat();
+
+      if (this.activePlaylistId !== null) {
+        this.sendRaw({
+          type: 'join',
+          room: formatPlaylistRoom(this.activePlaylistId),
+        });
+      }
+
+      if (this.hasConnectedOnce) {
+        this.callbacks.onReconnected?.();
+      }
+      this.hasConnectedOnce = true;
+      return;
+    }
+
+    if (type === 'ping') {
+      this.sendRaw({ type: 'heartbeat' });
+      return;
+    }
+
+    if (type === 'playlist.updated') {
+      const playlistId = parsePlaylistRoom(msg.room);
+      if (playlistId === null) return;
+      const version = typeof msg.version === 'number' ? msg.version : 0;
+      const data = (msg.data as Record<string, unknown> | undefined) || {};
+      const action = typeof data.action === 'string' ? data.action : 'updated';
+      this.callbacks.onPlaylistUpdated?.({ playlistId, version, action });
+      return;
+    }
+
+    if (type === 'access_revoked') {
+      const playlistId = parsePlaylistRoom(msg.room);
+      if (playlistId === null) return;
+      if (this.activePlaylistId === playlistId) {
+        this.activePlaylistId = null;
+      }
+      this.callbacks.onAccessRevoked?.(playlistId);
+    }
+  }
+
+  private sendRaw(payload: Record<string, unknown>): void {
+    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+      try {
+        this.ws.send(JSON.stringify(payload));
+      } catch {
+        // Socket close handler will recover.
+      }
+    }
+  }
+
+  private startHeartbeat(): void {
+    this.stopHeartbeat();
+    this.heartbeatTimer = setInterval(() => {
+      this.sendRaw({ type: 'heartbeat' });
+    }, WS_HEARTBEAT_INTERVAL_MS);
+  }
+
+  private stopHeartbeat(): void {
+    if (this.heartbeatTimer) {
+      clearInterval(this.heartbeatTimer);
+      this.heartbeatTimer = null;
+    }
+  }
+
+  private scheduleReconnect(): void {
+    if (this.disposed || this.reconnectTimer) return;
+    const delay =
+      WS_RECONNECT_DELAYS_MS[
+        Math.min(this.reconnectAttempt, WS_RECONNECT_DELAYS_MS.length - 1)
+      ];
+    this.reconnectAttempt += 1;
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = null;
+      this.connect();
+    }, delay);
+  }
+
+  private cleanupSocketOnly(): void {
+    this.stopHeartbeat();
+    this.isAuthenticated = false;
+    if (this.ws) {
+      const old = this.ws;
+      this.ws = null;
+      old.onopen = null;
+      old.onmessage = null;
+      old.onclose = null;
+      old.onerror = null;
+      try {
+        old.close();
+      } catch {
+        // Ignore close error.
+      }
+    }
+  }
+}
+
+// ============================================================================
+// Profile Avatar Persistence & Local Notification Reminders (Mobile)
+// ============================================================================
+
+function sanitizeStorageUserId(userId: string): string {
+  return String(userId).replace(/[^a-zA-Z0-9_-]/g, '') || 'default';
+}
+
+function getAvatarStorageKey(userId: string): string {
+  return `quran_room_avatar_${sanitizeStorageUserId(userId)}`;
+}
+
+export async function getSavedMobileAvatarUri(
+  userId: string
+): Promise<string | null> {
+  if (Platform.OS === 'web') return null;
+  try {
+    const stored = await SecureStore.getItemAsync(getAvatarStorageKey(userId));
+    if (!stored) return null;
+    if (stored.startsWith('http://') || stored.startsWith('https://')) {
+      return stored;
+    }
+    const localFile = new File(stored);
+    return localFile.exists ? localFile.uri : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function pickAndPersistMobileAvatar(userId: string): Promise<{
+  canceled: boolean;
+  permissionDenied: boolean;
+  uri: string | null;
+}> {
+  const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+  if (!perm.granted) {
+    return { canceled: false, permissionDenied: true, uri: null };
+  }
+
+  const result = await ImagePicker.launchImageLibraryAsync({
+    mediaTypes: ['images'],
+    allowsEditing: true,
+    aspect: [1, 1],
+    quality: 0.85,
+  });
+
+  if (result.canceled || !result.assets?.[0]?.uri) {
+    return { canceled: true, permissionDenied: false, uri: null };
+  }
+
+  const pickedUri = result.assets[0].uri;
+  if (Platform.OS === 'web') {
+    return { canceled: false, permissionDenied: false, uri: pickedUri };
+  }
+
+  const safeId = sanitizeStorageUserId(userId);
+  const storageKey = getAvatarStorageKey(userId);
+  const destFile = new File(
+    Paths.document,
+    `avatar_user_${safeId}_${Date.now()}.jpg`
+  );
+  const srcFile = new File(pickedUri);
+  await srcFile.copy(destFile);
+
+  try {
+    const docBaseUri = Paths.document.uri.endsWith('/')
+      ? Paths.document.uri
+      : `${Paths.document.uri}/`;
+    const previousUri = await SecureStore.getItemAsync(storageKey);
+    if (
+      previousUri &&
+      previousUri !== destFile.uri &&
+      previousUri.startsWith(docBaseUri)
+    ) {
+      const prevFile = new File(previousUri);
+      if (prevFile.exists) {
+        prevFile.delete();
+      }
+    }
+  } catch {
+    // Ignore cleanup errors on previous avatar file
+  }
+
+  await SecureStore.setItemAsync(storageKey, destFile.uri);
+  return { canceled: false, permissionDenied: false, uri: destFile.uri };
+}
+
+export async function clearSavedMobileAvatar(userId: string): Promise<void> {
+  if (Platform.OS === 'web') return;
+  const storageKey = getAvatarStorageKey(userId);
+  try {
+    const docBaseUri = Paths.document.uri.endsWith('/')
+      ? Paths.document.uri
+      : `${Paths.document.uri}/`;
+    const previousUri = await SecureStore.getItemAsync(storageKey);
+    if (previousUri && previousUri.startsWith(docBaseUri)) {
+      const prevFile = new File(previousUri);
+      if (prevFile.exists) {
+        prevFile.delete();
+      }
+    }
+    await SecureStore.deleteItemAsync(storageKey);
+  } catch {
+    // Ignore cleanup error
+  }
+}
+
+export interface MobileNotificationPrefs {
+  dailyWird: boolean;
+  dailyWirdHour: number;
+  dailyWirdMinute: number;
+  kahfFriday: boolean;
+  halaqahs: boolean;
+  adhkar: boolean;
+}
+
+export const DEFAULT_MOBILE_NOTIFICATION_PREFS: MobileNotificationPrefs = {
+  dailyWird: false,
+  dailyWirdHour: 5,
+  dailyWirdMinute: 30,
+  kahfFriday: false,
+  halaqahs: false,
+  adhkar: false,
+};
+
+const REMINDER_CHANNEL_ID = 'quran-room-reminders';
+const MANAGED_REMINDER_IDS = [
+  'qr-reminder-daily-wird',
+  'qr-reminder-friday-kahf',
+  'qr-reminder-adhkar-morning',
+  'qr-reminder-adhkar-evening',
+  'qr-reminder-halaqahs-evening',
+] as const;
+
+function getNotifPrefsKey(userId: string): string {
+  return `quran_room_notif_prefs_${sanitizeStorageUserId(userId)}`;
+}
+
+export async function loadMobileNotificationPrefs(
+  userId: string
+): Promise<MobileNotificationPrefs> {
+  if (Platform.OS === 'web') return DEFAULT_MOBILE_NOTIFICATION_PREFS;
+  try {
+    const raw = await SecureStore.getItemAsync(getNotifPrefsKey(userId));
+    if (!raw) return DEFAULT_MOBILE_NOTIFICATION_PREFS;
+    const parsed = JSON.parse(raw) as Partial<MobileNotificationPrefs>;
+    const hour =
+      typeof parsed.dailyWirdHour === 'number' &&
+      parsed.dailyWirdHour >= 0 &&
+      parsed.dailyWirdHour <= 23
+        ? Math.floor(parsed.dailyWirdHour)
+        : 5;
+    const minute =
+      typeof parsed.dailyWirdMinute === 'number' &&
+      parsed.dailyWirdMinute >= 0 &&
+      parsed.dailyWirdMinute <= 59
+        ? Math.floor(parsed.dailyWirdMinute)
+        : 30;
+    return {
+      dailyWird: Boolean(parsed.dailyWird),
+      dailyWirdHour: hour,
+      dailyWirdMinute: minute,
+      kahfFriday: Boolean(parsed.kahfFriday),
+      halaqahs: Boolean(parsed.halaqahs),
+      adhkar: Boolean(parsed.adhkar),
+    };
+  } catch {
+    return DEFAULT_MOBILE_NOTIFICATION_PREFS;
+  }
+}
+
+async function saveMobileNotificationPrefs(
+  userId: string,
+  prefs: MobileNotificationPrefs
+): Promise<void> {
+  if (Platform.OS === 'web') return;
+  try {
+    await SecureStore.setItemAsync(
+      getNotifPrefsKey(userId),
+      JSON.stringify(prefs)
+    );
+  } catch {
+    // Ignore keystore write failure
+  }
+}
+
+async function ensureMobileNotificationPermissions(): Promise<boolean> {
+  if (Platform.OS === 'web') return false;
+
+  if (Platform.OS === 'android') {
+    await Notifications.setNotificationChannelAsync(REMINDER_CHANNEL_ID, {
+      name: 'Quran Room Reminders',
+      importance: Notifications.AndroidImportance.HIGH,
+      sound: 'default',
+      vibrationPattern: [0, 250, 250, 250],
+      lightColor: '#D4AF37',
+    });
+  }
+
+  const current = await Notifications.getPermissionsAsync();
+  if (current.granted) return true;
+
+  const requested = await Notifications.requestPermissionsAsync();
+  return requested.granted;
+}
+
+export async function syncMobileNotificationReminders(
+  userId: string,
+  prefs: MobileNotificationPrefs,
+  lang: 'en' | 'ar'
+): Promise<{ granted: boolean; scheduledCount: number }> {
+  if (Platform.OS === 'web') {
+    return { granted: false, scheduledCount: 0 };
+  }
+
+  for (const id of MANAGED_REMINDER_IDS) {
+    await Notifications.cancelScheduledNotificationAsync(id).catch(() => {
+      // Ignore if not previously scheduled
+    });
+  }
+
+  const anyEnabled =
+    prefs.dailyWird || prefs.kahfFriday || prefs.halaqahs || prefs.adhkar;
+
+  if (!anyEnabled) {
+    await saveMobileNotificationPrefs(userId, prefs);
+    return { granted: true, scheduledCount: 0 };
+  }
+
+  const granted = await ensureMobileNotificationPermissions();
+  if (!granted) {
+    const disabledPrefs: MobileNotificationPrefs = {
+      ...prefs,
+      dailyWird: false,
+      kahfFriday: false,
+      halaqahs: false,
+      adhkar: false,
+    };
+    await saveMobileNotificationPrefs(userId, disabledPrefs);
+    return { granted: false, scheduledCount: 0 };
+  }
+
+  let scheduledCount = 0;
+
+  if (prefs.dailyWird) {
+    await Notifications.scheduleNotificationAsync({
+      identifier: 'qr-reminder-daily-wird',
+      content: {
+        title: lang === 'ar' ? 'ورد القرآن اليومي' : 'Daily Quran Wird',
+        body:
+          lang === 'ar'
+            ? 'حان موعد وردك اليومي من تلاوة واستماع القرآن الكريم.'
+            : 'Time for your daily Quran recitation and listening wird.',
+        sound: 'default',
+      },
+      trigger: {
+        type: Notifications.SchedulableTriggerInputTypes.DAILY,
+        channelId: REMINDER_CHANNEL_ID,
+        hour: prefs.dailyWirdHour,
+        minute: prefs.dailyWirdMinute,
+      },
+    });
+    scheduledCount += 1;
+  }
+
+  if (prefs.kahfFriday) {
+    await Notifications.scheduleNotificationAsync({
+      identifier: 'qr-reminder-friday-kahf',
+      content: {
+        title:
+          lang === 'ar'
+            ? 'جمعة مباركة • سورة الكهف'
+            : 'Jumu’ah Reminder • Surah Al-Kahf',
+        body:
+          lang === 'ar'
+            ? 'لا تنسَ قراءة أو استماع سورة الكهف اليوم — نور ما بين الجمعتين.'
+            : 'Illuminate your Friday with Surah Al-Kahf recitation today.',
+        sound: 'default',
+      },
+      trigger: {
+        type: Notifications.SchedulableTriggerInputTypes.WEEKLY,
+        channelId: REMINDER_CHANNEL_ID,
+        weekday: 6, // Friday (1 = Sunday .. 7 = Saturday)
+        hour: 9,
+        minute: 0,
+      },
+    });
+    scheduledCount += 1;
+  }
+
+  if (prefs.adhkar) {
+    await Notifications.scheduleNotificationAsync({
+      identifier: 'qr-reminder-adhkar-morning',
+      content: {
+        title: lang === 'ar' ? 'أذكار الصباح' : 'Morning Adhkar',
+        body:
+          lang === 'ar'
+            ? 'ابدأ صباحك بذكر الله والتحصين اليومي.'
+            : 'Begin your morning with remembrance of Allah and daily protection.',
+        sound: 'default',
+      },
+      trigger: {
+        type: Notifications.SchedulableTriggerInputTypes.DAILY,
+        channelId: REMINDER_CHANNEL_ID,
+        hour: 7,
+        minute: 0,
+      },
+    });
+
+    await Notifications.scheduleNotificationAsync({
+      identifier: 'qr-reminder-adhkar-evening',
+      content: {
+        title: lang === 'ar' ? 'أذكار المساء' : 'Evening Adhkar',
+        body:
+          lang === 'ar'
+            ? 'حان وقت أذكار المساء والسكينة.'
+            : 'Time for your evening Adhkar and tranquil reflection.',
+        sound: 'default',
+      },
+      trigger: {
+        type: Notifications.SchedulableTriggerInputTypes.DAILY,
+        channelId: REMINDER_CHANNEL_ID,
+        hour: 17,
+        minute: 30,
+      },
+    });
+    scheduledCount += 2;
+  }
+
+  if (prefs.halaqahs) {
+    await Notifications.scheduleNotificationAsync({
+      identifier: 'qr-reminder-halaqahs-evening',
+      content: {
+        title:
+          lang === 'ar' ? 'حلقات التدارس المسائية' : 'Evening Study Circles',
+        body:
+          lang === 'ar'
+            ? 'تفقد حلقات التلاوة والتدبر المباشرة النشطة الآن.'
+            : 'Check live Quran study and listening circles starting this evening.',
+        sound: 'default',
+      },
+      trigger: {
+        type: Notifications.SchedulableTriggerInputTypes.DAILY,
+        channelId: REMINDER_CHANNEL_ID,
+        hour: 20,
+        minute: 30,
+      },
+    });
+    scheduledCount += 1;
+  }
+
+  await saveMobileNotificationPrefs(userId, prefs);
+  return { granted: true, scheduledCount };
+}
+
+export async function sendTestMobileNotification(
+  lang: 'en' | 'ar'
+): Promise<boolean> {
+  const granted = await ensureMobileNotificationPermissions();
+  if (!granted) return false;
+
+  await Notifications.scheduleNotificationAsync({
+    content: {
+      title:
+        lang === 'ar'
+          ? 'غرفة القرآن • تنبيه تجريبي'
+          : 'Quran Room • Test Reminder',
+      body:
+        lang === 'ar'
+          ? 'تذكيرات التلاوة والأوراد تعمل بنجاح على جهازك.'
+          : 'Your Quran recitation and wird reminders are active and working!',
+      sound: 'default',
+    },
+    trigger: {
+      type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL,
+      channelId: REMINDER_CHANNEL_ID,
+      seconds: 2,
+      repeats: false,
+    },
+  });
+  return true;
+}
+
+// ============================================================================
+// Recent Recitations History & Password Reset Helpers (Mobile)
+// ============================================================================
+
+export interface MobileRecentRecitation {
+  key: string;
+  surahNumber: number;
+  reciterId: number;
+  moshafId: number;
+  title: string;
+  reciterName: string;
+  audioUrl: string;
+  playlistId?: number;
+  playedAt: number;
+}
+
+const MAX_RECENT_RECITATIONS = 15;
+let inMemoryRecentFallback: MobileRecentRecitation[] = [];
+
+function getRecentRecitationsFile(userId: string): File {
+  const safeId = sanitizeStorageUserId(userId);
+  return new File(Paths.document, `recent_recitations_${safeId}.json`);
+}
+
+export async function loadMobileRecentRecitations(
+  userId: string
+): Promise<MobileRecentRecitation[]> {
+  if (Platform.OS === 'web') return inMemoryRecentFallback;
+  try {
+    const file = getRecentRecitationsFile(userId);
+    if (!file.exists) return [];
+    const raw = await file.text();
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter(
+        (item): item is MobileRecentRecitation =>
+          Boolean(item) &&
+          typeof item.key === 'string' &&
+          typeof item.surahNumber === 'number' &&
+          typeof item.reciterId === 'number' &&
+          typeof item.moshafId === 'number' &&
+          typeof item.audioUrl === 'string' &&
+          typeof item.playedAt === 'number'
+      )
+      .slice(0, MAX_RECENT_RECITATIONS);
+  } catch {
+    return [];
+  }
+}
+
+export async function recordMobileRecentRecitation(
+  userId: string,
+  entry: Omit<MobileRecentRecitation, 'key' | 'playedAt'>
+): Promise<MobileRecentRecitation[]> {
+  const key = `${entry.reciterId}-${entry.moshafId}-${entry.surahNumber}`;
+  const newItem: MobileRecentRecitation = {
+    ...entry,
+    key,
+    playedAt: Date.now(),
+  };
+
+  const existing = await loadMobileRecentRecitations(userId);
+  const updated = [
+    newItem,
+    ...existing.filter((item) => item.key !== key),
+  ].slice(0, MAX_RECENT_RECITATIONS);
+
+  if (Platform.OS === 'web') {
+    inMemoryRecentFallback = updated;
+    return updated;
+  }
+
+  try {
+    const file = getRecentRecitationsFile(userId);
+    await file.write(JSON.stringify(updated));
+  } catch {
+    // Ignore filesystem write error
+  }
+  return updated;
+}
+
+export async function clearMobileRecentRecitations(
+  userId: string
+): Promise<void> {
+  if (Platform.OS === 'web') {
+    inMemoryRecentFallback = [];
+    return;
+  }
+  try {
+    const file = getRecentRecitationsFile(userId);
+    if (file.exists) {
+      file.delete();
+    }
+  } catch {
+    // Ignore file delete error
+  }
+}
+
+/**
+ * Requests a password reset code/link for the currently authenticated user
+ * (`GET /users/me` -> `POST /auth/forgot-password`), returning only the masked email.
+ */
+export async function requestMobilePasswordResetForCurrentUser(): Promise<{
+  maskedEmail: string;
+}> {
+  const platform = Platform.OS === 'ios' ? 'ios' : 'android';
+  const apiBase = getMobileApiBaseUrl();
+
+  const meRes = await fetch(`${apiBase}/users/me`, {
+    method: 'GET',
+    headers: buildMobileHeaders(platform),
+  });
+  const meData = (await meRes.json().catch(() => null)) as {
+    email?: unknown;
+    join_method?: unknown;
+    detail?: unknown;
+  } | null;
+
+  if (!meRes.ok || typeof meData?.email !== 'string') {
+    throw new Error(
+      extractMobileApiError(
+        meData,
+        `Unable to verify account email (HTTP ${meRes.status})`
+      )
+    );
+  }
+
+  if (meData.join_method === 'google') {
+    throw new Error(
+      'This account signs in with Google and does not use a password.'
+    );
+  }
+
+  const forgotRes = await fetch(`${apiBase}/auth/forgot-password`, {
+    method: 'POST',
+    headers: buildMobileHeaders(platform),
+    body: JSON.stringify({ email: meData.email }),
+  });
+  const forgotData = await forgotRes.json().catch(() => null);
+  if (!forgotRes.ok) {
+    throw new Error(
+      extractMobileApiError(
+        forgotData,
+        `Could not request password reset (HTTP ${forgotRes.status})`
+      )
+    );
+  }
+
+  return { maskedEmail: maskEmailMobile(meData.email) };
+}
+
+function extractPasswordResetToken(rawTokenOrLink: string): string {
+  const trimmed = rawTokenOrLink.trim();
+  const qIdx = trimmed.indexOf('token=');
+  if (qIdx !== -1) {
+    const rest = trimmed.slice(qIdx + 'token='.length);
+    const ampIdx = rest.indexOf('&');
+    const rawVal = ampIdx !== -1 ? rest.slice(0, ampIdx) : rest;
+    try {
+      return decodeURIComponent(rawVal).trim();
+    } catch {
+      return rawVal.trim();
+    }
+  }
+  return trimmed;
+}
+
+/**
+ * Completes a password reset using the token from the reset email
+ * (`POST /auth/reset-password`).
+ */
+export async function submitMobilePasswordReset(
+  rawTokenOrLink: string,
+  newPassword: string
+): Promise<void> {
+  const token = extractPasswordResetToken(rawTokenOrLink);
+  if (!token) {
+    throw new Error('Please enter the reset token from your email.');
+  }
+  if (newPassword.length < 8 || newPassword.length > 128) {
+    throw new Error('New password must be between 8 and 128 characters.');
+  }
+
+  const platform = Platform.OS === 'ios' ? 'ios' : 'android';
+  const res = await fetch(`${getMobileApiBaseUrl()}/auth/reset-password`, {
+    method: 'POST',
+    headers: buildMobileHeaders(platform),
+    body: JSON.stringify({
+      token,
+      new_password: newPassword,
+    }),
+  });
+  const data = await res.json().catch(() => null);
+  if (!res.ok) {
+    throw new Error(
+      extractMobileApiError(
+        data,
+        `Password reset failed (HTTP ${res.status})`
+      )
+    );
+  }
+}
+
+// ============================================================================
+// Favorite Reciter Setting & Home Search History (On-Device Persistence)
+// ============================================================================
+
+const DEFAULT_FAVORITE_RECITER_ID = 'abdulbaset';
+let inMemoryFavoriteReciterId = DEFAULT_FAVORITE_RECITER_ID;
+
+function getFavoriteReciterKey(userId: string): string {
+  return `quran_room_fav_reciter_${sanitizeStorageUserId(userId)}`;
+}
+
+export async function loadMobileFavoriteReciterId(
+  userId: string
+): Promise<string> {
+  if (Platform.OS === 'web') return inMemoryFavoriteReciterId;
+  try {
+    const raw = await SecureStore.getItemAsync(getFavoriteReciterKey(userId));
+    if (!raw || !/^[a-z0-9_-]{2,32}$/i.test(raw)) {
+      return DEFAULT_FAVORITE_RECITER_ID;
+    }
+    return raw;
+  } catch {
+    return DEFAULT_FAVORITE_RECITER_ID;
+  }
+}
+
+export async function saveMobileFavoriteReciterId(
+  userId: string,
+  reciterId: string
+): Promise<void> {
+  const cleanId = reciterId.trim();
+  if (!/^[a-z0-9_-]{2,32}$/i.test(cleanId)) return;
+  if (Platform.OS === 'web') {
+    inMemoryFavoriteReciterId = cleanId;
+    return;
+  }
+  try {
+    await SecureStore.setItemAsync(getFavoriteReciterKey(userId), cleanId);
+  } catch {
+    // Ignore keystore write failure
+  }
+}
+
+export interface MobileSearchHistoryItem {
+  key: string;
+  kind: 'surah' | 'reciter';
+  surahNumber?: number;
+  reciterId?: string;
+  searchedAt: number;
+}
+
+const MAX_SEARCH_HISTORY_ITEMS = 12;
+let inMemorySearchHistoryFallback: MobileSearchHistoryItem[] = [];
+
+function getSearchHistoryFile(userId: string): File {
+  const safeId = sanitizeStorageUserId(userId);
+  return new File(Paths.document, `search_history_${safeId}.json`);
+}
+
+export async function loadMobileSearchHistory(
+  userId: string
+): Promise<MobileSearchHistoryItem[]> {
+  if (Platform.OS === 'web') return inMemorySearchHistoryFallback;
+  try {
+    const file = getSearchHistoryFile(userId);
+    if (!file.exists) return [];
+    const raw = await file.text();
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter(
+        (item): item is MobileSearchHistoryItem =>
+          Boolean(item) &&
+          typeof item.key === 'string' &&
+          (item.kind === 'surah' || item.kind === 'reciter') &&
+          typeof item.searchedAt === 'number' &&
+          (item.kind === 'surah'
+            ? typeof item.surahNumber === 'number' &&
+              item.surahNumber >= 1 &&
+              item.surahNumber <= 114
+            : typeof item.reciterId === 'string' &&
+              /^[a-z0-9_-]{2,32}$/i.test(item.reciterId))
+      )
+      .slice(0, MAX_SEARCH_HISTORY_ITEMS);
+  } catch {
+    return [];
+  }
+}
+
+async function persistMobileSearchHistory(
+  userId: string,
+  items: MobileSearchHistoryItem[]
+): Promise<MobileSearchHistoryItem[]> {
+  const trimmed = items.slice(0, MAX_SEARCH_HISTORY_ITEMS);
+  if (Platform.OS === 'web') {
+    inMemorySearchHistoryFallback = trimmed;
+    return trimmed;
+  }
+  try {
+    const file = getSearchHistoryFile(userId);
+    await file.write(JSON.stringify(trimmed));
+  } catch {
+    // Ignore file write error
+  }
+  return trimmed;
+}
+
+export async function recordMobileSearchHistoryItem(
+  userId: string,
+  entry:
+    | { kind: 'surah'; surahNumber: number }
+    | { kind: 'reciter'; reciterId: string }
+): Promise<MobileSearchHistoryItem[]> {
+  const key =
+    entry.kind === 'surah'
+      ? `surah-${entry.surahNumber}`
+      : `reciter-${entry.reciterId}`;
+  const newItem: MobileSearchHistoryItem =
+    entry.kind === 'surah'
+      ? {
+          key,
+          kind: 'surah',
+          surahNumber: entry.surahNumber,
+          searchedAt: Date.now(),
+        }
+      : {
+          key,
+          kind: 'reciter',
+          reciterId: entry.reciterId,
+          searchedAt: Date.now(),
+        };
+
+  const existing = await loadMobileSearchHistory(userId);
+  const updated = [newItem, ...existing.filter((item) => item.key !== key)];
+  return persistMobileSearchHistory(userId, updated);
+}
+
+export async function removeMobileSearchHistoryItem(
+  userId: string,
+  key: string
+): Promise<MobileSearchHistoryItem[]> {
+  const existing = await loadMobileSearchHistory(userId);
+  const updated = existing.filter((item) => item.key !== key);
+  return persistMobileSearchHistory(userId, updated);
+}
+
+export async function clearMobileSearchHistory(userId: string): Promise<void> {
+  if (Platform.OS === 'web') {
+    inMemorySearchHistoryFallback = [];
+    return;
+  }
+  try {
+    const file = getSearchHistoryFile(userId);
+    if (file.exists) {
+      file.delete();
+    }
+  } catch {
+    // Ignore file delete error
+  }
+}
+
+// ============================================================================
+// Community Rooms (Backend `/trackvote`) + Realtime `trackvote:<id>` rooms
+// ============================================================================
+
+export type TrackVoteVisibility = 'public' | 'private';
+export type TrackVoteLicense = 'everyone' | 'invited';
+
+export interface ApiTrackRef {
+  reciter_id: number;
+  moshaf_id: number;
+  surah_number: number;
+}
+
+export interface ApiVoteSuggestion extends ApiTrackRef {
+  id: number;
+  suggested_by: number | null;
+  suggested_by_username: string | null;
+  votes: number;
+  voted: boolean;
+}
+
+export interface ApiVoteEventSummary {
+  id: number;
+  owner_id: number;
+  name: string;
+  visibility: TrackVoteVisibility;
+  vote_license: TrackVoteLicense;
+  version: number;
+  is_member: boolean;
+  member_count: number;
+  next_track: ApiVoteSuggestion | null;
+  now_playing: ApiTrackRef | null;
+}
+
+export interface ApiVoteEventDetail extends ApiVoteEventSummary {
+  is_owner: boolean;
+  can_vote: boolean;
+  suggestions: ApiVoteSuggestion[];
+}
+
+export interface ApiVoteInviteOut {
+  user_id: number;
+  username: string | null;
+}
+
+function voteEventPathMobile(eventId: number, suffix = ''): string {
+  return `/trackvote/${encodeURIComponent(String(eventId))}${suffix}`;
+}
+
+export function listVoteEventsMobile(): Promise<ApiVoteEventSummary[]> {
+  return mobilePlaylistRequest<ApiVoteEventSummary[]>('GET', '/trackvote');
+}
+
+export function getVoteEventMobile(eventId: number): Promise<ApiVoteEventDetail> {
+  return mobilePlaylistRequest<ApiVoteEventDetail>('GET', voteEventPathMobile(eventId));
+}
+
+export function createVoteEventMobile(payload: {
+  name: string;
+  visibility: TrackVoteVisibility;
+  vote_license: TrackVoteLicense;
+}): Promise<ApiVoteEventDetail> {
+  return mobilePlaylistRequest<ApiVoteEventDetail>('POST', '/trackvote', payload);
+}
+
+export function updateVoteEventMobile(
+  eventId: number,
+  payload: {
+    name?: string;
+    visibility?: TrackVoteVisibility;
+    vote_license?: TrackVoteLicense;
+  }
+): Promise<ApiVoteEventDetail> {
+  return mobilePlaylistRequest<ApiVoteEventDetail>(
+    'PATCH',
+    voteEventPathMobile(eventId),
+    payload
+  );
+}
+
+export function deleteVoteEventMobile(eventId: number): Promise<void> {
+  return mobilePlaylistRequest<void>('DELETE', voteEventPathMobile(eventId));
+}
+
+export function joinVoteEventMobile(eventId: number): Promise<ApiVoteEventDetail> {
+  return mobilePlaylistRequest<ApiVoteEventDetail>(
+    'PUT',
+    voteEventPathMobile(eventId, '/join')
+  );
+}
+
+export function leaveVoteEventMobile(eventId: number): Promise<void> {
+  return mobilePlaylistRequest<void>('DELETE', voteEventPathMobile(eventId, '/join'));
+}
+
+export function listVoteEventInvitesMobile(
+  eventId: number
+): Promise<ApiVoteInviteOut[]> {
+  return mobilePlaylistRequest<ApiVoteInviteOut[]>(
+    'GET',
+    voteEventPathMobile(eventId, '/invites')
+  );
+}
+
+export function inviteToVoteEventMobile(
+  eventId: number,
+  username: string
+): Promise<ApiVoteInviteOut> {
+  return mobilePlaylistRequest<ApiVoteInviteOut>(
+    'PUT',
+    voteEventPathMobile(eventId, '/invites'),
+    { username: username.trim() }
+  );
+}
+
+export function removeVoteEventInviteMobile(
+  eventId: number,
+  guestId: number
+): Promise<void> {
+  return mobilePlaylistRequest<void>(
+    'DELETE',
+    voteEventPathMobile(eventId, `/invites/${encodeURIComponent(String(guestId))}`)
+  );
+}
+
+export function suggestVoteTrackMobile(
+  eventId: number,
+  track: ApiTrackRef
+): Promise<ApiVoteEventDetail> {
+  return mobilePlaylistRequest<ApiVoteEventDetail>(
+    'POST',
+    voteEventPathMobile(eventId, '/suggestions'),
+    track
+  );
+}
+
+export function removeVoteSuggestionMobile(
+  eventId: number,
+  suggestionId: number
+): Promise<ApiVoteEventDetail> {
+  return mobilePlaylistRequest<ApiVoteEventDetail>(
+    'DELETE',
+    voteEventPathMobile(
+      eventId,
+      `/suggestions/${encodeURIComponent(String(suggestionId))}`
+    )
+  );
+}
+
+export function voteSuggestionMobile(
+  eventId: number,
+  suggestionId: number
+): Promise<ApiVoteEventDetail> {
+  return mobilePlaylistRequest<ApiVoteEventDetail>(
+    'PUT',
+    voteEventPathMobile(
+      eventId,
+      `/suggestions/${encodeURIComponent(String(suggestionId))}/vote`
+    )
+  );
+}
+
+export function unvoteSuggestionMobile(
+  eventId: number,
+  suggestionId: number
+): Promise<ApiVoteEventDetail> {
+  return mobilePlaylistRequest<ApiVoteEventDetail>(
+    'DELETE',
+    voteEventPathMobile(
+      eventId,
+      `/suggestions/${encodeURIComponent(String(suggestionId))}/vote`
+    )
+  );
+}
+
+export function advanceVoteEventMobile(
+  eventId: number
+): Promise<ApiVoteEventDetail> {
+  return mobilePlaylistRequest<ApiVoteEventDetail>(
+    'POST',
+    voteEventPathMobile(eventId, '/advance')
+  );
+}
+
+export interface VoteRoomPlaybackSync extends ApiTrackRef {
+  position_sec: number;
+  playing: boolean;
+  sent_at_ms: number;
+}
+
+function parseMobileVoteRoom(room: unknown): number | null {
+  if (typeof room !== 'string' || !room.startsWith('trackvote:')) return null;
+  const raw = room.slice('trackvote:'.length);
+  if (!/^\d{1,9}$/.test(raw)) return null;
+  const num = Number(raw);
+  return Number.isInteger(num) && num > 0 ? num : null;
+}
+
+function parseMobilePlaybackSync(data: unknown): VoteRoomPlaybackSync | null {
+  if (!data || typeof data !== 'object') return null;
+  const d = data as Record<string, unknown>;
+  if (d.kind !== 'playback') return null;
+  const isInt = (v: unknown, min: number, max: number) =>
+    typeof v === 'number' && Number.isInteger(v) && v >= min && v <= max;
+  if (
+    !isInt(d.reciter_id, 1, 1_000_000) ||
+    !isInt(d.moshaf_id, 1, 1_000_000) ||
+    !isInt(d.surah_number, 1, 114) ||
+    typeof d.position_sec !== 'number' ||
+    !Number.isFinite(d.position_sec) ||
+    d.position_sec < 0 ||
+    d.position_sec > 6 * 3600 ||
+    typeof d.playing !== 'boolean' ||
+    typeof d.sent_at_ms !== 'number' ||
+    !Number.isFinite(d.sent_at_ms)
+  ) {
+    return null;
+  }
+  return {
+    reciter_id: d.reciter_id as number,
+    moshaf_id: d.moshaf_id as number,
+    surah_number: d.surah_number as number,
+    position_sec: d.position_sec,
+    playing: d.playing,
+    sent_at_ms: d.sent_at_ms,
+  };
+}
+
+export interface VoteRoomRealtimeCallbacks {
+  onEventUpdated?: (event: {
+    eventId: number;
+    version: number;
+    action: string;
+  }) => void;
+  onAccessRevoked?: (eventId: number) => void;
+  onPlaybackSync?: (eventId: number, sync: VoteRoomPlaybackSync) => void;
+  onReconnected?: () => void;
+}
+
+export class VoteRoomRealtimeClient {
+  private ws: WebSocket | null = null;
+  private isAuthenticated = false;
+  private disposed = false;
+  private activeEventId: number | null = null;
+  private reconnectAttempt = 0;
+  private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
+  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private hasConnectedOnce = false;
+  private callbacks: VoteRoomRealtimeCallbacks;
+
+  constructor(callbacks: VoteRoomRealtimeCallbacks) {
+    this.callbacks = callbacks;
+  }
+
+  connect(): void {
+    if (this.disposed) return;
+    if (!getMobileAuthToken()) return;
+    this.cleanupSocketOnly();
+
+    let socket: WebSocket;
+    try {
+      socket = new WebSocket(getMobileWsRoomsUrl());
+    } catch {
+      this.scheduleReconnect();
+      return;
+    }
+    this.ws = socket;
+
+    socket.onopen = () => {
+      if (this.disposed || this.ws !== socket) return;
+      const token = getMobileAuthToken();
+      if (!token) {
+        this.dispose();
+        return;
+      }
+      this.sendRaw({ type: 'auth', token });
+    };
+
+    socket.onmessage = (event) => {
+      if (
+        this.disposed ||
+        this.ws !== socket ||
+        typeof event.data !== 'string'
+      ) {
+        return;
+      }
+      let msg: Record<string, unknown>;
+      try {
+        msg = JSON.parse(event.data) as Record<string, unknown>;
+      } catch {
+        return;
+      }
+      this.handleMessage(msg);
+    };
+
+    socket.onclose = () => {
+      if (this.ws !== socket) return;
+      this.stopHeartbeat();
+      this.isAuthenticated = false;
+      this.ws = null;
+      if (!this.disposed) this.scheduleReconnect();
+    };
+
+    socket.onerror = () => {
+      // onclose handles reconnect backoff.
+    };
+  }
+
+  watchEvent(eventId: number | null): void {
+    const prevId = this.activeEventId;
+    if (prevId === eventId) return;
+    if (prevId !== null && this.isAuthenticated) {
+      this.sendRaw({ type: 'leave', room: `trackvote:${prevId}` });
+    }
+    this.activeEventId = eventId;
+    if (eventId !== null && this.isAuthenticated) {
+      this.sendRaw({ type: 'join', room: `trackvote:${eventId}` });
+    }
+  }
+
+  sendPlaybackSync(
+    eventId: number,
+    sync: Omit<VoteRoomPlaybackSync, 'sent_at_ms'>
+  ): void {
+    if (!this.isAuthenticated || this.activeEventId !== eventId) return;
+    this.sendRaw({
+      type: 'message',
+      room: `trackvote:${eventId}`,
+      data: { kind: 'playback', ...sync, sent_at_ms: Date.now() },
+    });
+  }
+
+  dispose(): void {
+    this.disposed = true;
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+    this.cleanupSocketOnly();
+  }
+
+  private handleMessage(msg: Record<string, unknown>): void {
+    const type = msg.type;
+    if (type === 'authenticated') {
+      this.isAuthenticated = true;
+      this.reconnectAttempt = 0;
+      this.startHeartbeat();
+      if (this.activeEventId !== null) {
+        this.sendRaw({
+          type: 'join',
+          room: `trackvote:${this.activeEventId}`,
+        });
+      }
+      if (this.hasConnectedOnce) this.callbacks.onReconnected?.();
+      this.hasConnectedOnce = true;
+      return;
+    }
+    if (type === 'ping') {
+      this.sendRaw({ type: 'heartbeat' });
+      return;
+    }
+    const eventId = parseMobileVoteRoom(msg.room);
+    if (eventId === null) return;
+
+    if (type === 'trackvote.updated') {
+      const version = typeof msg.version === 'number' ? msg.version : 0;
+      const data = (msg.data as Record<string, unknown> | undefined) || {};
+      const action = typeof data.action === 'string' ? data.action : 'updated';
+      this.callbacks.onEventUpdated?.({ eventId, version, action });
+      return;
+    }
+    if (type === 'access_revoked') {
+      if (this.activeEventId === eventId) this.activeEventId = null;
+      this.callbacks.onAccessRevoked?.(eventId);
+      return;
+    }
+    if (type === 'message') {
+      const sync = parseMobilePlaybackSync(msg.data);
+      if (sync) this.callbacks.onPlaybackSync?.(eventId, sync);
+    }
+  }
+
+  private sendRaw(payload: Record<string, unknown>): void {
+    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+      try {
+        this.ws.send(JSON.stringify(payload));
+      } catch {
+        // Socket close handler will recover.
+      }
+    }
+  }
+
+  private startHeartbeat(): void {
+    this.stopHeartbeat();
+    this.heartbeatTimer = setInterval(() => {
+      this.sendRaw({ type: 'heartbeat' });
+    }, WS_HEARTBEAT_INTERVAL_MS);
+  }
+
+  private stopHeartbeat(): void {
+    if (this.heartbeatTimer) {
+      clearInterval(this.heartbeatTimer);
+      this.heartbeatTimer = null;
+    }
+  }
+
+  private scheduleReconnect(): void {
+    if (this.disposed || this.reconnectTimer) return;
+    const delay =
+      WS_RECONNECT_DELAYS_MS[
+        Math.min(this.reconnectAttempt, WS_RECONNECT_DELAYS_MS.length - 1)
+      ];
+    this.reconnectAttempt += 1;
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = null;
+      this.connect();
+    }, delay);
+  }
+
+  private cleanupSocketOnly(): void {
+    this.stopHeartbeat();
+    this.isAuthenticated = false;
+    if (this.ws) {
+      const old = this.ws;
+      this.ws = null;
+      old.onopen = null;
+      old.onmessage = null;
+      old.onclose = null;
+      old.onerror = null;
+      try {
+        old.close();
+      } catch {
+        // Ignore close error.
+      }
+    }
   }
 }

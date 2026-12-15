@@ -214,7 +214,7 @@
         ", " + data.member_count + (data.member_count === 1 ? " user" : " users") +
         ", version " + data.version + (data.can_edit ? ", you can edit" : ", listen only");
       $("membership").classList.toggle("hidden", data.is_owner);
-      $("membership").textContent = data.is_member ? "Leave playlist" : "Join playlist";
+      $("membership").textContent = data.is_member ? "Leave" : "Save";
       $("owner").classList.toggle("hidden", !data.is_owner);
       $("add").classList.toggle("hidden", !data.can_edit);
       $("visibility").value = data.visibility;

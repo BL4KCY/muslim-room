@@ -1,3 +1,6 @@
+export type MobileRiwayah = 'hafs' | 'warsh';
+export type MobilePortraitStyle = 'gulf' | 'azhari' | 'maghrebi';
+
 export interface SurahItem {
   number: number;
   nameAr: string;
@@ -10,8 +13,19 @@ export interface ReciterItem {
   id: string;
   nameAr: string;
   nameEn: string;
+  originAr: string;
+  originEn: string;
   styleAr: string;
   styleEn: string;
+  portraitStyle: MobilePortraitStyle;
+  imageUrl?: string;
+  mp3ReciterId: number;
+  mp3MoshafId: number;
+  defaultRiwayah: MobileRiwayah;
+  mp3HafsMoshafId?: number;
+  mp3WarshMoshafId?: number;
+  hafsAudioBase?: string;
+  warshAudioBase?: string;
 }
 
 export const ALL_QURAN_SURAHS: SurahItem[] = [
@@ -133,102 +147,393 @@ export const ALL_QURAN_SURAHS: SurahItem[] = [
 
 export const FAMOUS_RECITERS: ReciterItem[] = [
   {
-    id: 'mishary',
-    nameAr: 'مشاري راشد العفاسي',
-    nameEn: 'Mishary Rashid Alafasy',
-    styleAr: 'مرتل • الكويت',
-    styleEn: 'Murattal • Kuwait',
-  },
-  {
     id: 'abdulbaset',
     nameAr: 'عبد الباسط عبد الصمد',
     nameEn: 'AbdulBaset AbdulSamad',
-    styleAr: 'مجود ومرتل • مصر',
-    styleEn: 'Mujawwad • Egypt',
+    originAr: 'مصر',
+    originEn: 'Egypt',
+    styleAr: 'حفص وورش مرتل • مصر',
+    styleEn: 'Hafs & Warsh Murattal • Egypt',
+    portraitStyle: 'azhari',
+    imageUrl: 'https://static.qurancdn.com/images/reciters/1/abdelbasset-profile.jpeg?v=1',
+    mp3ReciterId: 51,
+    mp3MoshafId: 53,
+    defaultRiwayah: 'hafs',
+    mp3HafsMoshafId: 53,
+    mp3WarshMoshafId: 52,
+    hafsAudioBase: 'https://server7.mp3quran.net/basit',
+    warshAudioBase: 'https://server10.mp3quran.net/basit/Rewayat-Warsh-A-n-Nafi',
   },
   {
     id: 'husary',
     nameAr: 'محمود خليل الحصري',
     nameEn: 'Mahmoud Khalil Al-Husary',
-    styleAr: 'مرتل (المصحف المعلم) • مصر',
-    styleEn: 'Murattal • Egypt',
+    originAr: 'مصر',
+    originEn: 'Egypt',
+    styleAr: 'حفص وورش مرتل • مصر',
+    styleEn: 'Hafs & Warsh Murattal • Egypt',
+    portraitStyle: 'azhari',
+    imageUrl: 'https://static.qurancdn.com/images/reciters/5/mahmoud-khalil-al-hussary-profile.png?v=1',
+    mp3ReciterId: 118,
+    mp3MoshafId: 118,
+    defaultRiwayah: 'hafs',
+    mp3HafsMoshafId: 118,
+    mp3WarshMoshafId: 120,
+    hafsAudioBase: 'https://server13.mp3quran.net/husr',
+    warshAudioBase: 'https://server13.mp3quran.net/husr/Rewayat-Warsh-A-n-Nafi',
   },
   {
     id: 'minshawi',
     nameAr: 'محمد صديق المنشاوي',
     nameEn: 'Muhammad Siddiq Al-Minshawi',
-    styleAr: 'مرتل ومجود • مصر',
-    styleEn: 'Murattal • Egypt',
+    originAr: 'مصر',
+    originEn: 'Egypt',
+    styleAr: 'حفص مرتل • مصر',
+    styleEn: 'Hafs Murattal • Egypt',
+    portraitStyle: 'azhari',
+    imageUrl: 'https://static.qurancdn.com/images/reciters/7/mohamed-siddiq-el-minshawi-profile.jpeg?v=1',
+    mp3ReciterId: 112,
+    mp3MoshafId: 112,
+    defaultRiwayah: 'hafs',
+    mp3HafsMoshafId: 112,
+    hafsAudioBase: 'https://server10.mp3quran.net/minsh',
   },
   {
     id: 'maher',
     nameAr: 'ماهر المعيقلي',
     nameEn: 'Maher Al-Muaiqly',
+    originAr: 'السعودية',
+    originEn: 'Saudi Arabia',
     styleAr: 'إمام الحرم المكي • السعودية',
     styleEn: 'Imam of Makkah • KSA',
+    portraitStyle: 'gulf',
+    mp3ReciterId: 102,
+    mp3MoshafId: 102,
+    defaultRiwayah: 'hafs',
+    mp3HafsMoshafId: 102,
+    hafsAudioBase: 'https://server12.mp3quran.net/maher',
   },
   {
     id: 'ghamdi',
     nameAr: 'سعد الغامدي',
     nameEn: 'Saad Al-Ghamdi',
-    styleAr: 'مرتل • السعودية',
-    styleEn: 'Murattal • KSA',
+    originAr: 'السعودية',
+    originEn: 'Saudi Arabia',
+    styleAr: 'حفص مرتل • السعودية',
+    styleEn: 'Hafs Murattal • KSA',
+    portraitStyle: 'gulf',
+    mp3ReciterId: 30,
+    mp3MoshafId: 30,
+    defaultRiwayah: 'hafs',
+    mp3HafsMoshafId: 30,
+    hafsAudioBase: 'https://server7.mp3quran.net/s_gmd',
   },
   {
     id: 'dosari',
     nameAr: 'ياسر الدوسري',
     nameEn: 'Yasser Al-Dosari',
+    originAr: 'السعودية',
+    originEn: 'Saudi Arabia',
     styleAr: 'إمام الحرم المكي • السعودية',
     styleEn: 'Imam of Makkah • KSA',
+    portraitStyle: 'gulf',
+    mp3ReciterId: 92,
+    mp3MoshafId: 92,
+    defaultRiwayah: 'hafs',
+    mp3HafsMoshafId: 92,
+    hafsAudioBase: 'https://server11.mp3quran.net/yasser',
   },
   {
     id: 'qatami',
     nameAr: 'ناصر القطامي',
     nameEn: 'Nasser Al-Qatami',
-    styleAr: 'مرتل خاشع • السعودية',
-    styleEn: 'Murattal • KSA',
+    originAr: 'السعودية',
+    originEn: 'Saudi Arabia',
+    styleAr: 'حفص مرتل • السعودية',
+    styleEn: 'Hafs Murattal • KSA',
+    portraitStyle: 'gulf',
+    mp3ReciterId: 86,
+    mp3MoshafId: 86,
+    defaultRiwayah: 'hafs',
+    mp3HafsMoshafId: 86,
+    hafsAudioBase: 'https://server6.mp3quran.net/qtm',
   },
   {
     id: 'ajmi',
     nameAr: 'أحمد بن علي العجمي',
     nameEn: 'Ahmed Al-Ajmi',
-    styleAr: 'مرتل • السعودية',
-    styleEn: 'Murattal • KSA',
+    originAr: 'السعودية',
+    originEn: 'Saudi Arabia',
+    styleAr: 'حفص مرتل • السعودية',
+    styleEn: 'Hafs Murattal • KSA',
+    portraitStyle: 'gulf',
+    mp3ReciterId: 5,
+    mp3MoshafId: 5,
+    defaultRiwayah: 'hafs',
+    mp3HafsMoshafId: 5,
+    hafsAudioBase: 'https://server10.mp3quran.net/ajm',
   },
   {
     id: 'sudais',
     nameAr: 'عبد الرحمن السديس',
     nameEn: 'Abdul Rahman Al-Sudais',
+    originAr: 'السعودية',
+    originEn: 'Saudi Arabia',
     styleAr: 'إمام الحرم المكي • السعودية',
     styleEn: 'Imam of Makkah • KSA',
+    portraitStyle: 'gulf',
+    mp3ReciterId: 54,
+    mp3MoshafId: 54,
+    defaultRiwayah: 'hafs',
+    mp3HafsMoshafId: 54,
+    hafsAudioBase: 'https://server11.mp3quran.net/sds',
   },
   {
     id: 'shuraim',
     nameAr: 'سعود الشريم',
     nameEn: 'Saud Al-Shuraim',
+    originAr: 'السعودية',
+    originEn: 'Saudi Arabia',
     styleAr: 'إمام الحرم المكي سابقاً • السعودية',
     styleEn: 'Former Imam • KSA',
+    portraitStyle: 'gulf',
+    imageUrl: 'https://static.qurancdn.com/images/reciters/8/saoud-shuraim-profile.jpeg?v=1',
+    mp3ReciterId: 31,
+    mp3MoshafId: 31,
+    defaultRiwayah: 'hafs',
+    mp3HafsMoshafId: 31,
+    hafsAudioBase: 'https://server7.mp3quran.net/shur',
   },
   {
     id: 'hudhaify',
     nameAr: 'علي بن عبد الرحمن الحذيفي',
     nameEn: 'Ali Al-Hudhaify',
+    originAr: 'السعودية',
+    originEn: 'Saudi Arabia',
     styleAr: 'إمام الحرم النبوي • السعودية',
     styleEn: 'Imam of Madinah • KSA',
+    portraitStyle: 'gulf',
+    mp3ReciterId: 74,
+    mp3MoshafId: 74,
+    defaultRiwayah: 'hafs',
+    mp3HafsMoshafId: 74,
+    hafsAudioBase: 'https://server9.mp3quran.net/hthfi',
   },
   {
     id: 'abkar',
     nameAr: 'إدريس أبكر',
     nameEn: 'Idrees Abkar',
-    styleAr: 'تلاوة خاشعة • اليمن',
-    styleEn: 'Murattal • Yemen',
+    originAr: 'اليمن',
+    originEn: 'Yemen',
+    styleAr: 'حفص مرتل • اليمن',
+    styleEn: 'Hafs Murattal • Yemen',
+    portraitStyle: 'gulf',
+    mp3ReciterId: 12,
+    mp3MoshafId: 12,
+    defaultRiwayah: 'hafs',
+    mp3HafsMoshafId: 12,
+    hafsAudioBase: 'https://server6.mp3quran.net/abkr',
   },
   {
     id: 'jalil',
     nameAr: 'خالد الجليل',
     nameEn: 'Khalid Al-Jalil',
-    styleAr: 'تلاوة مؤثرة • السعودية',
-    styleEn: 'Murattal • KSA',
+    originAr: 'السعودية',
+    originEn: 'Saudi Arabia',
+    styleAr: 'حفص مرتل • السعودية',
+    styleEn: 'Hafs Murattal • KSA',
+    portraitStyle: 'gulf',
+    mp3ReciterId: 20,
+    mp3MoshafId: 20,
+    defaultRiwayah: 'hafs',
+    mp3HafsMoshafId: 20,
+    hafsAudioBase: 'https://server10.mp3quran.net/jleel',
+  },
+  {
+    id: 'qazabri',
+    nameAr: 'عمر القزابري',
+    nameEn: 'Omar Al-Qazabri',
+    originAr: 'المغرب',
+    originEn: 'Morocco',
+    styleAr: 'ورش عن نافع • المغرب',
+    styleEn: 'Warsh • Morocco',
+    portraitStyle: 'maghrebi',
+    mp3ReciterId: 80,
+    mp3MoshafId: 80,
+    defaultRiwayah: 'warsh',
+    mp3WarshMoshafId: 80,
+    warshAudioBase: 'https://server9.mp3quran.net/omar_warsh',
+  },
+  {
+    id: 'kouchi',
+    nameAr: 'العيون الكوشي',
+    nameEn: 'Laayoune El Kouchi',
+    originAr: 'المغرب',
+    originEn: 'Morocco',
+    styleAr: 'ورش عن نافع • المغرب',
+    styleEn: 'Warsh • Morocco',
+    portraitStyle: 'maghrebi',
+    mp3ReciterId: 16,
+    mp3MoshafId: 16,
+    defaultRiwayah: 'warsh',
+    mp3WarshMoshafId: 16,
+    warshAudioBase: 'https://server11.mp3quran.net/koshi',
+  },
+  {
+    id: 'yassin',
+    nameAr: 'ياسين الجزائري',
+    nameEn: 'Yassin Al-Jazaery',
+    originAr: 'الجزائر',
+    originEn: 'Algeria',
+    styleAr: 'ورش عن نافع • الجزائر',
+    styleEn: 'Warsh • Algeria',
+    portraitStyle: 'maghrebi',
+    mp3ReciterId: 14,
+    mp3MoshafId: 14,
+    defaultRiwayah: 'warsh',
+    mp3WarshMoshafId: 14,
+    warshAudioBase: 'https://server11.mp3quran.net/qari',
+  },
+  {
+    id: 'mishary',
+    nameAr: 'مشاري راشد العفاسي',
+    nameEn: 'Mishary Rashid Alafasy',
+    originAr: 'الكويت',
+    originEn: 'Kuwait',
+    styleAr: 'حفص مرتل • الكويت',
+    styleEn: 'Hafs Murattal • Kuwait',
+    portraitStyle: 'gulf',
+    mp3ReciterId: 123,
+    mp3MoshafId: 123,
+    defaultRiwayah: 'hafs',
+    mp3HafsMoshafId: 123,
+    hafsAudioBase: 'https://server8.mp3quran.net/afs',
   },
 ];
+
+export function findReciterById(reciterId: string): ReciterItem | undefined {
+  return FAMOUS_RECITERS.find((r) => r.id === reciterId);
+}
+
+export function buildMobileSurahAudioUrl(
+  reciter: ReciterItem,
+  riwayah: MobileRiwayah,
+  surahNumber: number
+): string | null {
+  const padded = String(surahNumber).padStart(3, '0');
+  const base =
+    riwayah === 'warsh' ? reciter.warshAudioBase : reciter.hafsAudioBase;
+  if (!base) return null;
+  return `${base.replace(/\/+$/, '')}/${padded}.mp3`;
+}
+
+export function normalizeQuranSearchText(raw: string): string {
+  return raw
+    .trim()
+    .toLowerCase()
+    .replace(/[\u064B-\u065F\u0670\u0640]/g, '')
+    .replace(/[أإآٱ]/g, 'ا')
+    .replace(/ة/g, 'ه')
+    .replace(/ى/g, 'ي')
+    .replace(/['’`-]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function findSurahByNumber(surahNumber: number): SurahItem | undefined {
+  return ALL_QURAN_SURAHS.find((s) => s.number === surahNumber);
+}
+
+export function findReciterByMp3Id(reciterId: number): ReciterItem | undefined {
+  return FAMOUS_RECITERS.find((r) => r.mp3ReciterId === reciterId);
+}
+
+export function reciterSupportsRiwayah(
+  reciter: ReciterItem,
+  riwayah: MobileRiwayah
+): boolean {
+  return riwayah === 'warsh'
+    ? Boolean(reciter.mp3WarshMoshafId)
+    : Boolean(reciter.mp3HafsMoshafId);
+}
+
+export function resolveMobileReciterMoshaf(
+  reciter: ReciterItem,
+  preferredRiwayah: MobileRiwayah
+): { reciterId: number; moshafId: number; riwayah: MobileRiwayah } {
+  if (preferredRiwayah === 'warsh' && reciter.mp3WarshMoshafId) {
+    return {
+      reciterId: reciter.mp3ReciterId,
+      moshafId: reciter.mp3WarshMoshafId,
+      riwayah: 'warsh',
+    };
+  }
+  if (preferredRiwayah === 'hafs' && reciter.mp3HafsMoshafId) {
+    return {
+      reciterId: reciter.mp3ReciterId,
+      moshafId: reciter.mp3HafsMoshafId,
+      riwayah: 'hafs',
+    };
+  }
+  if (reciter.mp3HafsMoshafId) {
+    return {
+      reciterId: reciter.mp3ReciterId,
+      moshafId: reciter.mp3HafsMoshafId,
+      riwayah: 'hafs',
+    };
+  }
+  return {
+    reciterId: reciter.mp3ReciterId,
+    moshafId: reciter.mp3WarshMoshafId || reciter.mp3MoshafId,
+    riwayah: 'warsh',
+  };
+}
+
+const KNOWN_WARSH_MOSHAF_IDS = new Set<number>([52, 120, 80, 16, 14]);
+
+export function detectMobileTrackRiwayah(
+  reciterId: number,
+  moshafId: number
+): MobileRiwayah {
+  if (KNOWN_WARSH_MOSHAF_IDS.has(moshafId)) return 'warsh';
+  const rec = findReciterByMp3Id(reciterId);
+  if (rec && rec.mp3WarshMoshafId === moshafId) return 'warsh';
+  return 'hafs';
+}
+
+export interface ResolvedMobileTrackRef {
+  surah: SurahItem | undefined;
+  reciter: ReciterItem | undefined;
+  riwayah: MobileRiwayah;
+  surahLabelAr: string;
+  surahLabelEn: string;
+  reciterLabelAr: string;
+  reciterLabelEn: string;
+  audioUrl: string | null;
+}
+
+export function resolveMobileTrackRef(
+  reciterId: number,
+  moshafId: number,
+  surahNumber: number
+): ResolvedMobileTrackRef {
+  const surah = findSurahByNumber(surahNumber);
+  const reciter = findReciterByMp3Id(reciterId);
+  const riwayah = detectMobileTrackRiwayah(reciterId, moshafId);
+  const fallbackReciter = reciter || FAMOUS_RECITERS[0];
+  const audioUrl = reciter
+    ? buildMobileSurahAudioUrl(reciter, riwayah, surahNumber)
+    : buildMobileSurahAudioUrl(fallbackReciter, fallbackReciter.defaultRiwayah, surahNumber);
+
+  return {
+    surah,
+    reciter,
+    riwayah,
+    surahLabelAr: surah ? `سورة ${surah.nameAr}` : `سورة #${surahNumber}`,
+    surahLabelEn: surah ? `Surah ${surah.nameEn}` : `Surah #${surahNumber}`,
+    reciterLabelAr: reciter ? reciter.nameAr : `القارئ #${reciterId}`,
+    reciterLabelEn: reciter ? reciter.nameEn : `Reciter #${reciterId}`,
+    audioUrl,
+  };
+}
 

@@ -10,6 +10,12 @@ from app.modules.playlists.model import (  # noqa: F401
   PlaylistInvite,
   PlaylistTrack,
 )
+from app.modules.trackvote.model import (  # noqa: F401
+  Suggestion,
+  Vote,
+  VoteEvent,
+  VoteEventInvite,
+)
 from app.modules.users.model import User  # noqa: F401
 
 # this is the Alembic Config object, which provides

@@ -23,6 +23,9 @@ export interface PopularReciter {
   warshAudioBase: string;
   hafsSurahs?: number[]; // undefined = all 114 surahs
   warshSurahs?: number[]; // undefined = all 114 surahs
+  mp3ReciterId: number;
+  mp3HafsMoshafId?: number;
+  mp3WarshMoshafId?: number;
 }
 
 export const WEB_QURAN_SURAHS: WebSurahItem[] = [
@@ -156,6 +159,8 @@ export const POPULAR_RECITERS: PopularReciter[] = [
     hafsAudioBase: 'https://server7.mp3quran.net/shur',
     warshAudioBase: 'https://server13.mp3quran.net/husr/Rewayat-Warsh-A-n-Nafi',
     warshSurahs: [1, 2, 18, 19, 36, 55, 56, 67, 78, 87, 93, 112, 113, 114],
+    mp3ReciterId: 31,
+    mp3HafsMoshafId: 31,
   },
   {
     id: 'abdulbaset-abdulsamad',
@@ -169,6 +174,9 @@ export const POPULAR_RECITERS: PopularReciter[] = [
     defaultRiwayah: 'hafs',
     hafsAudioBase: 'https://server7.mp3quran.net/basit',
     warshAudioBase: 'https://server10.mp3quran.net/basit/Rewayat-Warsh-A-n-Nafi',
+    mp3ReciterId: 51,
+    mp3HafsMoshafId: 53,
+    mp3WarshMoshafId: 52,
   },
   {
     id: 'mahmoud-al-husary',
@@ -182,6 +190,9 @@ export const POPULAR_RECITERS: PopularReciter[] = [
     defaultRiwayah: 'hafs',
     hafsAudioBase: 'https://server13.mp3quran.net/husr',
     warshAudioBase: 'https://server13.mp3quran.net/husr/Rewayat-Warsh-A-n-Nafi',
+    mp3ReciterId: 118,
+    mp3HafsMoshafId: 118,
+    mp3WarshMoshafId: 120,
   },
   {
     id: 'omar-al-qazabri',
@@ -195,6 +206,8 @@ export const POPULAR_RECITERS: PopularReciter[] = [
     hafsAudioBase: 'https://server9.mp3quran.net/omar_warsh',
     warshAudioBase: 'https://server9.mp3quran.net/omar_warsh',
     hafsSurahs: [1, 2, 3, 18, 19, 36, 55, 56, 67, 78, 112, 113, 114],
+    mp3ReciterId: 80,
+    mp3WarshMoshafId: 80,
   },
   {
     id: 'muhammad-al-minshawi',
@@ -209,6 +222,8 @@ export const POPULAR_RECITERS: PopularReciter[] = [
     hafsAudioBase: 'https://server10.mp3quran.net/minsh',
     warshAudioBase: 'https://server13.mp3quran.net/husr/Rewayat-Warsh-A-n-Nafi',
     warshSurahs: [1, 2, 12, 18, 19, 36, 55, 56, 67, 78, 112, 113, 114],
+    mp3ReciterId: 112,
+    mp3HafsMoshafId: 112,
   },
   {
     id: 'maher-al-muaiqly',
@@ -222,6 +237,8 @@ export const POPULAR_RECITERS: PopularReciter[] = [
     hafsAudioBase: 'https://server12.mp3quran.net/maher',
     warshAudioBase: 'https://server9.mp3quran.net/omar_warsh',
     warshSurahs: [1, 18, 36, 55, 56, 67, 78, 87, 93, 112, 113, 114],
+    mp3ReciterId: 102,
+    mp3HafsMoshafId: 102,
   },
   {
     id: 'laayoune-el-kouchi',
@@ -235,6 +252,8 @@ export const POPULAR_RECITERS: PopularReciter[] = [
     hafsAudioBase: 'https://server11.mp3quran.net/koshi',
     warshAudioBase: 'https://server11.mp3quran.net/koshi',
     hafsSurahs: [1, 18, 36, 55, 56, 67, 78, 112, 113, 114],
+    mp3ReciterId: 16,
+    mp3WarshMoshafId: 16,
   },
   {
     id: 'yasser-al-dosari',
@@ -248,6 +267,8 @@ export const POPULAR_RECITERS: PopularReciter[] = [
     hafsAudioBase: 'https://server11.mp3quran.net/yasser',
     warshAudioBase: 'https://server11.mp3quran.net/koshi',
     warshSurahs: [1, 18, 19, 36, 55, 56, 67, 78, 112, 113, 114],
+    mp3ReciterId: 92,
+    mp3HafsMoshafId: 92,
   },
   {
     id: 'saad-al-ghamdi',
@@ -261,6 +282,8 @@ export const POPULAR_RECITERS: PopularReciter[] = [
     hafsAudioBase: 'https://server7.mp3quran.net/s_gmd',
     warshAudioBase: 'https://server10.mp3quran.net/basit/Rewayat-Warsh-A-n-Nafi',
     warshSurahs: [1, 2, 18, 36, 55, 56, 67, 78, 112, 113, 114],
+    mp3ReciterId: 30,
+    mp3HafsMoshafId: 30,
   },
   {
     id: 'yassin-al-jazaery',
@@ -274,6 +297,22 @@ export const POPULAR_RECITERS: PopularReciter[] = [
     hafsAudioBase: 'https://server11.mp3quran.net/qari',
     warshAudioBase: 'https://server11.mp3quran.net/qari',
     hafsSurahs: [1, 18, 36, 55, 56, 67, 78, 112, 113, 114],
+    mp3ReciterId: 14,
+    mp3WarshMoshafId: 14,
+  },
+  {
+    id: 'mishary-alafasy',
+    nameEn: 'Mishary Rashid Alafasy',
+    nameAr: 'مشاري راشد العفاسي',
+    nationalityEn: 'Kuwait',
+    nationalityAr: 'الكويت',
+    portraitStyle: 'gulf',
+    accentColor: '#1B5241',
+    defaultRiwayah: 'hafs',
+    hafsAudioBase: 'https://server8.mp3quran.net/afs',
+    warshAudioBase: 'https://server8.mp3quran.net/afs',
+    mp3ReciterId: 123,
+    mp3HafsMoshafId: 123,
   },
 ];
 
@@ -394,4 +433,161 @@ export function formatSurahDuration(surah: WebSurahItem): string {
     return `${hours}:${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
   }
   return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
+}
+
+
+const MOBILE_EXTRA_RECITERS: Record<
+  number,
+  { nameEn: string; nameAr: string; audioBase: string }
+> = {
+  86: {
+    nameEn: 'Nasser Al-Qatami',
+    nameAr: 'ناصر القطامي',
+    audioBase: 'https://server6.mp3quran.net/qtm',
+  },
+  5: {
+    nameEn: 'Ahmed Al-Ajmi',
+    nameAr: 'أحمد بن علي العجمي',
+    audioBase: 'https://server10.mp3quran.net/ajm',
+  },
+  54: {
+    nameEn: 'Abdul Rahman Al-Sudais',
+    nameAr: 'عبد الرحمن السديس',
+    audioBase: 'https://server11.mp3quran.net/sds',
+  },
+  74: {
+    nameEn: 'Ali Al-Hudhaify',
+    nameAr: 'علي بن عبد الرحمن الحذيفي',
+    audioBase: 'https://server9.mp3quran.net/hthfi',
+  },
+  12: {
+    nameEn: 'Idrees Abkar',
+    nameAr: 'إدريس أبكر',
+    audioBase: 'https://server6.mp3quran.net/abkr',
+  },
+  20: {
+    nameEn: 'Khalid Al-Jalil',
+    nameAr: 'خالد الجليل',
+    audioBase: 'https://server10.mp3quran.net/jleel',
+  },
+};
+
+const KNOWN_WEB_WARSH_MOSHAF_IDS = new Set<number>([52, 120, 80, 16, 14]);
+
+export function resolveReciterMp3Target(
+  reciter: PopularReciter,
+  preferredRiwayah: RiwayahType
+): { reciterId: number; moshafId: number; riwayah: RiwayahType } {
+  if (preferredRiwayah === 'warsh' && reciter.mp3WarshMoshafId) {
+    return {
+      reciterId: reciter.mp3ReciterId,
+      moshafId: reciter.mp3WarshMoshafId,
+      riwayah: 'warsh',
+    };
+  }
+  if (preferredRiwayah === 'hafs' && reciter.mp3HafsMoshafId) {
+    return {
+      reciterId: reciter.mp3ReciterId,
+      moshafId: reciter.mp3HafsMoshafId,
+      riwayah: 'hafs',
+    };
+  }
+  if (reciter.mp3HafsMoshafId) {
+    return {
+      reciterId: reciter.mp3ReciterId,
+      moshafId: reciter.mp3HafsMoshafId,
+      riwayah: 'hafs',
+    };
+  }
+  return {
+    reciterId: reciter.mp3ReciterId,
+    moshafId: reciter.mp3WarshMoshafId || reciter.mp3ReciterId,
+    riwayah: 'warsh',
+  };
+}
+
+export function resolveWebTrackDisplay(
+  reciterId: number,
+  moshafId: number,
+  fallbackReciterName: string
+): {
+  reciter: PopularReciter;
+  nameEn: string;
+  nameAr: string;
+  riwayah: RiwayahType;
+} {
+  const found = POPULAR_RECITERS.find((r) => r.mp3ReciterId === reciterId);
+  if (found) {
+    const riwayah: RiwayahType =
+      found.mp3WarshMoshafId === moshafId ||
+      KNOWN_WEB_WARSH_MOSHAF_IDS.has(moshafId)
+        ? 'warsh'
+        : 'hafs';
+    return {
+      reciter: found,
+      nameEn: found.nameEn,
+      nameAr: found.nameAr,
+      riwayah,
+    };
+  }
+  const extra = MOBILE_EXTRA_RECITERS[reciterId];
+  return {
+    reciter: POPULAR_RECITERS[0],
+    nameEn: extra ? extra.nameEn : fallbackReciterName,
+    nameAr: extra ? extra.nameAr : fallbackReciterName,
+    riwayah: KNOWN_WEB_WARSH_MOSHAF_IDS.has(moshafId) ? 'warsh' : 'hafs',
+  };
+}
+
+export function resolveWebVoteTrackRef(
+  reciterId: number,
+  moshafId: number,
+  surahNumber: number
+): {
+  surah: WebSurahItem;
+  reciter: PopularReciter;
+  reciterNameEn: string;
+  reciterNameAr: string;
+  riwayah: RiwayahType;
+  audioUrl: string;
+} {
+  const surah =
+    WEB_QURAN_SURAHS.find((s) => s.number === surahNumber) ||
+    WEB_QURAN_SURAHS[0];
+  const padded = String(surah.number).padStart(3, '0');
+  const found = POPULAR_RECITERS.find((r) => r.mp3ReciterId === reciterId);
+  if (found) {
+    const riwayah: RiwayahType =
+      found.mp3WarshMoshafId === moshafId ||
+      KNOWN_WEB_WARSH_MOSHAF_IDS.has(moshafId)
+        ? 'warsh'
+        : 'hafs';
+    return {
+      surah,
+      reciter: found,
+      reciterNameEn: found.nameEn,
+      reciterNameAr: found.nameAr,
+      riwayah,
+      audioUrl: buildSurahAudioUrl(found, riwayah, surah.number),
+    };
+  }
+  const extra = MOBILE_EXTRA_RECITERS[reciterId];
+  if (extra) {
+    return {
+      surah,
+      reciter: POPULAR_RECITERS[0],
+      reciterNameEn: extra.nameEn,
+      reciterNameAr: extra.nameAr,
+      riwayah: 'hafs',
+      audioUrl: `${extra.audioBase}/${padded}.mp3`,
+    };
+  }
+  return {
+    surah,
+    reciter: POPULAR_RECITERS[0],
+    reciterNameEn: `Reciter #${reciterId}`,
+    reciterNameAr: `القارئ #${reciterId}`,
+    riwayah: KNOWN_WEB_WARSH_MOSHAF_IDS.has(moshafId) ? 'warsh' : 'hafs',
+    audioUrl: buildSurahAudioUrl(POPULAR_RECITERS[0], 'hafs', surah.number),
+  };
 }

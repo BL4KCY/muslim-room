@@ -1,7 +1,10 @@
 CERT="app/certs/cert.pem"
 KEY="app/certs/key.pem"
 
-dev:
+migrate:
+	@uv run alembic upgrade head
+
+dev: migrate
 	@uv run fastapi dev app/app.py --host 0.0.0.0 --port 8000
 
 devs:
