@@ -15,7 +15,7 @@ import * as ExpoLinking from 'expo-linking';
 import * as WebBrowser from 'expo-web-browser';
 import * as ImagePicker from 'expo-image-picker';
 import * as Notifications from 'expo-notifications';
-import { File, Paths } from 'expo-file-system';
+import { Directory, File, Paths } from 'expo-file-system';
 
 WebBrowser.maybeCompleteAuthSession();
 
@@ -35,6 +35,8 @@ if (Platform.OS !== 'web') {
 }
 
 const SECURE_STORE_TOKEN_KEY = 'quran_room_access_token';
+const SECURE_STORE_CACHED_USER_KEY = 'quran_room_cached_user';
+const SECURE_STORE_LAST_USER_KEY = 'quran_room_last_offline_user';
 
 let mobileAccessToken: string | null = null;
 let mobileServerUrl = 'https://api.quranroom.local/v1';
@@ -90,10 +92,109 @@ export function getMobileAuthToken(): string | null {
   return mobileAccessToken;
 }
 
+export async function persistMobileCachedUser(
+  user: MobileCurrentUser | null
+): Promise<void> {
+  if (Platform.OS === 'web') return;
+  try {
+    if (user && Number.isInteger(user.id) && user.id > 0) {
+      const payload = JSON.stringify({
+        id: user.id,
+        username: String(user.username || ''),
+        maskedEmail: maskEmailMobile(String(user.email || '')),
+        isPro: Boolean(
+          user.is_pro ||
+            user.plan === 'pro' ||
+            user.plan === 'premium'
+        ),
+      });
+      await SecureStore.setItemAsync(SECURE_STORE_CACHED_USER_KEY, payload);
+      await SecureStore.setItemAsync(SECURE_STORE_LAST_USER_KEY, payload);
+    } else {
+      await SecureStore.deleteItemAsync(SECURE_STORE_CACHED_USER_KEY);
+    }
+  } catch {
+    // Ignore hardware keystore unavailability
+  }
+}
+
+export async function readLastKnownOfflineUser(): Promise<MobileCurrentUser | null> {
+  if (Platform.OS === 'web') return null;
+  try {
+    const raw =
+      (await SecureStore.getItemAsync(SECURE_STORE_CACHED_USER_KEY)) ||
+      (await SecureStore.getItemAsync(SECURE_STORE_LAST_USER_KEY));
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as {
+      id?: unknown;
+      username?: unknown;
+      maskedEmail?: unknown;
+      isPro?: unknown;
+    } | null;
+    if (
+      !parsed ||
+      typeof parsed.id !== 'number' ||
+      !Number.isInteger(parsed.id) ||
+      parsed.id <= 0 ||
+      typeof parsed.username !== 'string' ||
+      !parsed.username
+    ) {
+      return null;
+    }
+    return {
+      id: parsed.id,
+      username: parsed.username,
+      email:
+        typeof parsed.maskedEmail === 'string' ? parsed.maskedEmail : '***@***',
+      is_pro: Boolean(parsed.isPro),
+      plan: parsed.isPro ? 'pro' : 'free',
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function readMobileCachedUser(): Promise<MobileCurrentUser | null> {
+  if (Platform.OS === 'web') return null;
+  try {
+    const raw = await SecureStore.getItemAsync(SECURE_STORE_CACHED_USER_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as {
+      id?: unknown;
+      username?: unknown;
+      maskedEmail?: unknown;
+      isPro?: unknown;
+    } | null;
+    if (
+      !parsed ||
+      typeof parsed.id !== 'number' ||
+      !Number.isInteger(parsed.id) ||
+      parsed.id <= 0 ||
+      typeof parsed.username !== 'string' ||
+      !parsed.username
+    ) {
+      return null;
+    }
+    return {
+      id: parsed.id,
+      username: parsed.username,
+      email:
+        typeof parsed.maskedEmail === 'string' ? parsed.maskedEmail : '***@***',
+      is_pro: Boolean(parsed.isPro),
+      plan: parsed.isPro ? 'pro' : 'free',
+    };
+  } catch {
+    return null;
+  }
+}
+
 export function clearMobileSession(): void {
   mobileAccessToken = null;
   if (Platform.OS !== 'web') {
     void SecureStore.deleteItemAsync(SECURE_STORE_TOKEN_KEY).catch(() => {
+      // Ignore deletion failure when key does not exist
+    });
+    void SecureStore.deleteItemAsync(SECURE_STORE_CACHED_USER_KEY).catch(() => {
       // Ignore deletion failure when key does not exist
     });
   }
@@ -149,6 +250,8 @@ export interface MobileCurrentUser {
   id: number;
   username: string;
   email: string;
+  plan?: 'free' | 'pro' | 'premium' | string;
+  is_pro?: boolean;
 }
 
 /**
@@ -165,7 +268,7 @@ export async function loginMobile(
   formBody.append('username', username);
   formBody.append('password', password);
 
-  const tokenRes = await fetch(`${apiBaseUrl}/auth/token`, {
+  const tokenRes = await mobileFetch(`${apiBaseUrl}/auth/token`, {
     method: 'POST',
     headers: {
       ...buildMobileHeaders(platform),
@@ -182,7 +285,7 @@ export async function loginMobile(
 
   setMobileAuthToken(tokenData.access_token);
 
-  const meRes = await fetch(`${apiBaseUrl}/users/me`, {
+  const meRes = await mobileFetch(`${apiBaseUrl}/users/me`, {
     method: 'GET',
     headers: buildMobileHeaders(platform),
   });
@@ -198,6 +301,7 @@ export async function loginMobile(
   }
 
   await persistMobileAuthToken(tokenData.access_token);
+  await persistMobileCachedUser(currentUser as MobileCurrentUser);
   return currentUser as MobileCurrentUser;
 }
 
@@ -215,7 +319,7 @@ export async function loginWithTokenMobile(
   const platform = Platform.OS === 'ios' ? 'ios' : 'android';
   setMobileAuthToken(cleanToken);
 
-  const meRes = await fetch(`${getMobileApiBaseUrl()}/users/me`, {
+  const meRes = await mobileFetch(`${getMobileApiBaseUrl()}/users/me`, {
     method: 'GET',
     headers: buildMobileHeaders(platform),
   });
@@ -231,6 +335,7 @@ export async function loginWithTokenMobile(
   }
 
   await persistMobileAuthToken(cleanToken);
+  await persistMobileCachedUser(currentUser as MobileCurrentUser);
   return currentUser as MobileCurrentUser;
 }
 
@@ -325,24 +430,35 @@ export async function restoreMobileSession(): Promise<MobileCurrentUser | null> 
 
     setMobileAuthToken(storedToken);
     const platform = Platform.OS === 'ios' ? 'ios' : 'android';
-    const meRes = await fetch(`${getMobileApiBaseUrl()}/users/me`, {
-      method: 'GET',
-      headers: buildMobileHeaders(platform),
-    });
+      const meRes = await mobileFetch(`${getMobileApiBaseUrl()}/users/me`, {
+        method: 'GET',
+        headers: buildMobileHeaders(platform),
+      });
 
-    if (meRes.status === 401 || meRes.status === 403) {
+      if (meRes.status === 401 || meRes.status === 403) {
       await persistMobileAuthToken(null);
+      await persistMobileCachedUser(null);
       return null;
     }
 
     const currentUser = await meRes.json().catch(() => null);
     if (!meRes.ok || !currentUser) {
+      const cached = await readMobileCachedUser();
+      if (cached) {
+        return cached;
+      }
       setMobileAuthToken(null);
       return null;
     }
 
+    await persistMobileCachedUser(currentUser as MobileCurrentUser);
     return currentUser as MobileCurrentUser;
   } catch {
+    reportMobileConnectionState(false);
+    const cached = await readMobileCachedUser();
+    if (cached) {
+      return cached;
+    }
     setMobileAuthToken(null);
     return null;
   }
@@ -364,7 +480,7 @@ export async function verifyEmailMobile(userId: number, code: string): Promise<v
   }
 
   const platform = Platform.OS === 'ios' ? 'ios' : 'android';
-  const res = await fetch(
+  const res = await mobileFetch(
     `${getMobileApiBaseUrl()}/users/${encodeURIComponent(String(userId))}/verify`,
     {
       method: 'POST',
@@ -453,7 +569,7 @@ async function mobilePlaylistRequest<T>(
     delete headers['Content-Type'];
   }
 
-  const res = await fetch(`${getMobileApiBaseUrl()}${path}`, {
+  const res = await mobileFetch(`${getMobileApiBaseUrl()}${path}`, {
     method,
     headers,
     body: body === undefined ? undefined : JSON.stringify(body),
@@ -1336,7 +1452,7 @@ export async function requestMobilePasswordResetForCurrentUser(): Promise<{
   const platform = Platform.OS === 'ios' ? 'ios' : 'android';
   const apiBase = getMobileApiBaseUrl();
 
-  const meRes = await fetch(`${apiBase}/users/me`, {
+  const meRes = await mobileFetch(`${apiBase}/users/me`, {
     method: 'GET',
     headers: buildMobileHeaders(platform),
   });
@@ -1361,7 +1477,7 @@ export async function requestMobilePasswordResetForCurrentUser(): Promise<{
     );
   }
 
-  const forgotRes = await fetch(`${apiBase}/auth/forgot-password`, {
+  const forgotRes = await mobileFetch(`${apiBase}/auth/forgot-password`, {
     method: 'POST',
     headers: buildMobileHeaders(platform),
     body: JSON.stringify({ email: meData.email }),
@@ -1412,7 +1528,7 @@ export async function submitMobilePasswordReset(
   }
 
   const platform = Platform.OS === 'ios' ? 'ios' : 'android';
-  const res = await fetch(`${getMobileApiBaseUrl()}/auth/reset-password`, {
+  const res = await mobileFetch(`${getMobileApiBaseUrl()}/auth/reset-password`, {
     method: 'POST',
     headers: buildMobileHeaders(platform),
     body: JSON.stringify({
@@ -2027,5 +2143,554 @@ export class VoteRoomRealtimeClient {
         // Ignore close error.
       }
     }
+  }
+}
+
+// ============================================================================
+// Live Connectivity Monitor (Detects Connection Down -> Full-App Offline Mode)
+// ============================================================================
+
+type MobileConnectivityListener = (isOffline: boolean) => void;
+
+let currentMobileOfflineState = false;
+const mobileConnectivityListeners = new Set<MobileConnectivityListener>();
+
+export function isMobileCurrentlyOffline(): boolean {
+  return currentMobileOfflineState;
+}
+
+export function reportMobileConnectionState(isOnline: boolean): void {
+  const nextOffline = !isOnline;
+  if (currentMobileOfflineState === nextOffline) return;
+  currentMobileOfflineState = nextOffline;
+  mobileConnectivityListeners.forEach((listener) => {
+    try {
+      listener(nextOffline);
+    } catch {
+      // Ignore subscriber error
+    }
+  });
+}
+
+export function subscribeMobileConnectivity(
+  listener: MobileConnectivityListener
+): () => void {
+  mobileConnectivityListeners.add(listener);
+  return () => {
+    mobileConnectivityListeners.delete(listener);
+  };
+}
+
+const OFFLINE_ERROR_PATTERNS = [
+  'unknownhostexception',
+  'unable to resolve host',
+  'no address associated with hostname',
+  'fetch failed',
+  'network request failed',
+  'failed to fetch',
+  'networkerror',
+  'econnrefused',
+  'ehostunreach',
+  'enetunreach',
+  'etimedout',
+  'sockettimeoutexception',
+  'connectexception',
+];
+
+export function isMobileNetworkOfflineError(err: unknown): boolean {
+  const msg = (
+    err instanceof Error
+      ? `${err.name} ${err.message}`
+      : typeof err === 'string'
+        ? err
+        : ''
+  ).toLowerCase();
+  return OFFLINE_ERROR_PATTERNS.some((pat) => msg.includes(pat));
+}
+
+/**
+ * Backend-aware fetch wrapper: treats DNS/host/tunnel resolution errors
+ * (such as `UnknownHostException` on dead `.trycloudflare.com` URLs),
+ * connection refusals, network drops, and Cloudflare tunnel 530/502/504 responses
+ * as Offline Mode so the entire app switches immediately to OfflineScreen.
+ */
+export async function mobileFetch(
+  url: string,
+  init?: RequestInit
+): Promise<Response> {
+  let res: Response;
+  try {
+    res = await fetch(url, init);
+  } catch (err) {
+    reportMobileConnectionState(false);
+    throw err;
+  }
+
+  if (
+    res.status === 530 ||
+    res.status === 502 ||
+    res.status === 503 ||
+    res.status === 504
+  ) {
+    reportMobileConnectionState(false);
+    throw new Error(`Backend server unreachable (HTTP ${res.status})`);
+  }
+
+  reportMobileConnectionState(true);
+  return res;
+}
+
+/**
+ * Actively probes backend reachability (`GET /users/me`) with a short timeout.
+ * If the backend host cannot be resolved (e.g. `UnknownHostException` on an expired
+ * `trycloudflare.com` tunnel) or is unreachable, declares the app offline (`false`).
+ */
+export async function probeMobileConnection(): Promise<boolean> {
+  if (
+    Platform.OS === 'web' &&
+    typeof navigator !== 'undefined' &&
+    navigator.onLine === false
+  ) {
+    reportMobileConnectionState(false);
+    return false;
+  }
+
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 3500);
+  try {
+    const platform = Platform.OS === 'ios' ? 'ios' : 'android';
+    const apiRes = await fetch(`${getMobileApiBaseUrl()}/users/me`, {
+      method: 'GET',
+      headers: buildMobileHeaders(platform),
+      signal: controller.signal,
+    });
+    if (
+      apiRes.status === 530 ||
+      apiRes.status === 502 ||
+      apiRes.status === 503 ||
+      apiRes.status === 504
+    ) {
+      reportMobileConnectionState(false);
+      return false;
+    }
+    if (apiRes.status >= 200) {
+      reportMobileConnectionState(true);
+      return true;
+    }
+  } catch {
+    reportMobileConnectionState(false);
+    return false;
+  } finally {
+    clearTimeout(timeoutId);
+  }
+
+  reportMobileConnectionState(false);
+  return false;
+}
+
+// ============================================================================
+// Offline Mode: On-Device Surah Downloads & 3-Surah Free / Unlimited Pro Quota
+// ============================================================================
+
+export const FREE_OFFLINE_SURAH_LIMIT = 3;
+
+export type MobileOfflinePlan = 'free' | 'pro';
+
+export interface MobileOfflineDownload {
+  key: string; // "<reciterCatalogId>-<riwayah>-<surahNumber>"
+  surahNumber: number;
+  surahNameEn: string;
+  surahNameAr: string;
+  reciterCatalogId: string;
+  reciterMp3Id: number;
+  moshafId: number;
+  reciterNameEn: string;
+  reciterNameAr: string;
+  riwayah: 'hafs' | 'warsh';
+  fileName: string;
+  localUri: string;
+  remoteAudioUrl: string;
+  sizeBytes: number;
+  downloadedAt: number;
+}
+
+export class OfflineDownloadLimitError extends Error {
+  limit: number;
+  constructor(limit: number = FREE_OFFLINE_SURAH_LIMIT) {
+    super(
+      `Free accounts can download up to ${limit} Surahs for offline listening. Upgrade to Pro for unlimited offline downloads.`
+    );
+    this.name = 'OfflineDownloadLimitError';
+    this.limit = limit;
+  }
+}
+
+const ALLOWED_OFFLINE_AUDIO_HOSTS = [
+  '.mp3quran.net',
+  'mp3quran.net',
+] as const;
+
+function isAllowedOfflineAudioUrl(rawUrl: string): boolean {
+  const trimmed = rawUrl.trim();
+  if (!trimmed.startsWith('https://')) return false;
+  try {
+    const parsed = new URL(trimmed);
+    const host = parsed.hostname.toLowerCase();
+    return ALLOWED_OFFLINE_AUDIO_HOSTS.some((allowed) =>
+      allowed.startsWith('.')
+        ? host.endsWith(allowed)
+        : host === allowed
+    );
+  } catch {
+    return false;
+  }
+}
+
+function sanitizeOfflineSegment(raw: string): string {
+  return String(raw).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32) || 'reciter';
+}
+
+export function buildMobileOfflineDownloadKey(
+  reciterCatalogId: string,
+  riwayah: 'hafs' | 'warsh',
+  surahNumber: number
+): string {
+  const cleanRec = sanitizeOfflineSegment(reciterCatalogId);
+  const cleanRiw = riwayah === 'warsh' ? 'warsh' : 'hafs';
+  const cleanSurah = Math.min(114, Math.max(1, Math.floor(surahNumber)));
+  return `${cleanRec}-${cleanRiw}-${cleanSurah}`;
+}
+
+function getOfflinePlanSecureKey(userId: string): string {
+  return `quran_room_plan_${sanitizeStorageUserId(userId)}`;
+}
+
+let inMemoryOfflinePlan: MobileOfflinePlan = 'free';
+let inMemoryOfflineDownloads: MobileOfflineDownload[] = [];
+
+export async function loadMobileUserPlan(
+  userId: string,
+  backendIsPro?: boolean
+): Promise<MobileOfflinePlan> {
+  if (backendIsPro) return 'pro';
+  if (Platform.OS === 'web') return inMemoryOfflinePlan;
+  try {
+    const stored = await SecureStore.getItemAsync(getOfflinePlanSecureKey(userId));
+    return stored === 'pro' ? 'pro' : 'free';
+  } catch {
+    return 'free';
+  }
+}
+
+export async function saveMobileUserPlan(
+  userId: string,
+  plan: MobileOfflinePlan
+): Promise<void> {
+  const normalized: MobileOfflinePlan = plan === 'pro' ? 'pro' : 'free';
+  if (Platform.OS === 'web') {
+    inMemoryOfflinePlan = normalized;
+    return;
+  }
+  try {
+    await SecureStore.setItemAsync(getOfflinePlanSecureKey(userId), normalized);
+  } catch {
+    // Ignore keystore write error
+  }
+}
+
+function getOfflineUserDirectory(userId: string): Directory {
+  const safeId = sanitizeStorageUserId(userId);
+  return new Directory(Paths.document, `offline_surahs_${safeId}`);
+}
+
+function ensureOfflineUserDirectory(userId: string): Directory {
+  const dir = getOfflineUserDirectory(userId);
+  if (!dir.exists) {
+    dir.create({ intermediates: true, idempotent: true });
+  }
+  return dir;
+}
+
+function getOfflineManifestFile(userId: string): File {
+  const safeId = sanitizeStorageUserId(userId);
+  return new File(Paths.document, `offline_surahs_${safeId}_manifest.json`);
+}
+
+function isFileInsideUserOfflineDir(fileUri: string, dir: Directory): boolean {
+  const baseUri = dir.uri.endsWith('/') ? dir.uri : `${dir.uri}/`;
+  return (
+    fileUri.startsWith(baseUri) &&
+    !fileUri.includes('..') &&
+    fileUri.endsWith('.mp3')
+  );
+}
+
+export async function loadMobileOfflineDownloads(
+  userId: string
+): Promise<MobileOfflineDownload[]> {
+  if (Platform.OS === 'web') return inMemoryOfflineDownloads;
+  try {
+    const manifestFile = getOfflineManifestFile(userId);
+    if (!manifestFile.exists) return [];
+    const raw = await manifestFile.text();
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+
+    const userDir = getOfflineUserDirectory(userId);
+    const validItems: MobileOfflineDownload[] = [];
+    let prunedAny = false;
+
+    for (const item of parsed) {
+      if (
+        !item ||
+        typeof item !== 'object' ||
+        typeof (item as MobileOfflineDownload).key !== 'string' ||
+        typeof (item as MobileOfflineDownload).surahNumber !== 'number' ||
+        (item as MobileOfflineDownload).surahNumber < 1 ||
+        (item as MobileOfflineDownload).surahNumber > 114 ||
+        typeof (item as MobileOfflineDownload).fileName !== 'string' ||
+        !/^[a-zA-Z0-9_-]{3,72}\.mp3$/.test(
+          (item as MobileOfflineDownload).fileName
+        ) ||
+        ((item as MobileOfflineDownload).riwayah !== 'hafs' &&
+          (item as MobileOfflineDownload).riwayah !== 'warsh')
+      ) {
+        prunedAny = true;
+        continue;
+      }
+
+      const typed = item as MobileOfflineDownload;
+      const expectedFile = new File(userDir, typed.fileName);
+      if (
+        !isFileInsideUserOfflineDir(expectedFile.uri, userDir) ||
+        !expectedFile.exists ||
+        expectedFile.size <= 0
+      ) {
+        prunedAny = true;
+        continue;
+      }
+
+      validItems.push({
+        ...typed,
+        localUri: expectedFile.uri,
+        sizeBytes: expectedFile.size || typed.sizeBytes || 0,
+      });
+    }
+
+    if (prunedAny) {
+      await manifestFile.write(JSON.stringify(validItems)).catch(() => {
+        // Ignore manifest sync write error
+      });
+    }
+
+    return validItems;
+  } catch {
+    return [];
+  }
+}
+
+async function persistMobileOfflineManifest(
+  userId: string,
+  items: MobileOfflineDownload[]
+): Promise<void> {
+  if (Platform.OS === 'web') {
+    inMemoryOfflineDownloads = items;
+    return;
+  }
+  const manifestFile = getOfflineManifestFile(userId);
+  await manifestFile.write(JSON.stringify(items));
+}
+
+export async function downloadMobileSurahOffline(params: {
+  userId: string;
+  isPro: boolean;
+  surahNumber: number;
+  surahNameEn: string;
+  surahNameAr: string;
+  reciterCatalogId: string;
+  reciterMp3Id: number;
+  moshafId: number;
+  reciterNameEn: string;
+  reciterNameAr: string;
+  riwayah: 'hafs' | 'warsh';
+  remoteAudioUrl: string;
+}): Promise<{
+  item: MobileOfflineDownload;
+  allDownloads: MobileOfflineDownload[];
+}> {
+  const {
+    userId,
+    isPro,
+    surahNumber,
+    surahNameEn,
+    surahNameAr,
+    reciterCatalogId,
+    reciterMp3Id,
+    moshafId,
+    reciterNameEn,
+    reciterNameAr,
+    riwayah,
+    remoteAudioUrl,
+  } = params;
+
+  if (!Number.isInteger(surahNumber) || surahNumber < 1 || surahNumber > 114) {
+    throw new Error('Invalid Surah number.');
+  }
+  if (!isAllowedOfflineAudioUrl(remoteAudioUrl)) {
+    throw new Error('Invalid or untrusted audio download URL.');
+  }
+
+  const key = buildMobileOfflineDownloadKey(
+    reciterCatalogId,
+    riwayah,
+    surahNumber
+  );
+  const existing = await loadMobileOfflineDownloads(userId);
+  const alreadyDownloaded = existing.find((d) => d.key === key);
+  if (alreadyDownloaded) {
+    return { item: alreadyDownloaded, allDownloads: existing };
+  }
+
+  // Enforce 3-Surah limit for Free users; Pro users get unlimited downloads
+  if (!isPro && existing.length >= FREE_OFFLINE_SURAH_LIMIT) {
+    throw new OfflineDownloadLimitError(FREE_OFFLINE_SURAH_LIMIT);
+  }
+
+  const paddedSurah = String(surahNumber).padStart(3, '0');
+  const safeRecId = sanitizeOfflineSegment(reciterCatalogId);
+  const safeRiwayah = riwayah === 'warsh' ? 'warsh' : 'hafs';
+  const fileName = `${safeRecId}_${safeRiwayah}_${paddedSurah}.mp3`;
+
+  if (Platform.OS === 'web') {
+    const webItem: MobileOfflineDownload = {
+      key,
+      surahNumber,
+      surahNameEn,
+      surahNameAr,
+      reciterCatalogId: safeRecId,
+      reciterMp3Id,
+      moshafId,
+      reciterNameEn,
+      reciterNameAr,
+      riwayah: safeRiwayah,
+      fileName,
+      localUri: remoteAudioUrl,
+      remoteAudioUrl,
+      sizeBytes: 0,
+      downloadedAt: Date.now(),
+    };
+    const next = [webItem, ...existing];
+    inMemoryOfflineDownloads = next;
+    return { item: webItem, allDownloads: next };
+  }
+
+  const userDir = ensureOfflineUserDirectory(userId);
+  const destFile = new File(userDir, fileName);
+  if (!isFileInsideUserOfflineDir(destFile.uri, userDir)) {
+    throw new Error('Invalid destination path.');
+  }
+
+  try {
+    await File.downloadFileAsync(remoteAudioUrl, destFile, {
+      idempotent: true,
+    });
+    } catch (err) {
+      // Clean up partial file on Android if download aborted mid-stream
+      try {
+        if (destFile.exists) {
+          destFile.delete();
+        }
+      } catch {
+        // Ignore partial file delete error
+      }
+      if (isMobileNetworkOfflineError(err)) {
+        reportMobileConnectionState(false);
+      }
+      throw err instanceof Error
+        ? err
+        : new Error('Failed to download Surah audio for offline listening.');
+    }
+
+  if (!destFile.exists || destFile.size <= 0) {
+    try {
+      if (destFile.exists) destFile.delete();
+    } catch {
+      // Ignore cleanup error
+    }
+    throw new Error('Downloaded audio file was empty.');
+  }
+
+  const newEntry: MobileOfflineDownload = {
+    key,
+    surahNumber,
+    surahNameEn,
+    surahNameAr,
+    reciterCatalogId: safeRecId,
+    reciterMp3Id,
+    moshafId,
+    reciterNameEn,
+    reciterNameAr,
+    riwayah: safeRiwayah,
+    fileName,
+    localUri: destFile.uri,
+    remoteAudioUrl,
+    sizeBytes: destFile.size,
+    downloadedAt: Date.now(),
+  };
+
+  const updated = [newEntry, ...existing.filter((d) => d.key !== key)];
+  await persistMobileOfflineManifest(userId, updated);
+  return { item: newEntry, allDownloads: updated };
+}
+
+export async function removeMobileOfflineDownload(
+  userId: string,
+  key: string
+): Promise<MobileOfflineDownload[]> {
+  const existing = await loadMobileOfflineDownloads(userId);
+  const target = existing.find((d) => d.key === key);
+
+  if (Platform.OS !== 'web' && target) {
+    try {
+      const userDir = getOfflineUserDirectory(userId);
+      const targetFile = new File(userDir, target.fileName);
+      if (
+        isFileInsideUserOfflineDir(targetFile.uri, userDir) &&
+        targetFile.exists
+      ) {
+        targetFile.delete();
+      }
+    } catch {
+      // Ignore file removal error
+    }
+  }
+
+  const remaining = existing.filter((d) => d.key !== key);
+  await persistMobileOfflineManifest(userId, remaining);
+  return remaining;
+}
+
+export async function clearAllMobileOfflineDownloads(
+  userId: string
+): Promise<void> {
+  if (Platform.OS === 'web') {
+    inMemoryOfflineDownloads = [];
+    return;
+  }
+  try {
+    const userDir = getOfflineUserDirectory(userId);
+    if (userDir.exists) {
+      userDir.delete();
+    }
+  } catch {
+    // Ignore directory removal error
+  }
+  try {
+    const manifest = getOfflineManifestFile(userId);
+    if (manifest.exists) {
+      manifest.delete();
+    }
+  } catch {
+    // Ignore manifest removal error
   }
 }

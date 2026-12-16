@@ -1,22 +1,44 @@
 import React, { useState, useEffect } from 'react';
-import { SafeAreaView, StatusBar, StyleSheet, View, ActivityIndicator, Platform } from 'react-native';
+import {
+  SafeAreaView,
+  StatusBar,
+  StyleSheet,
+  View,
+  ActivityIndicator,
+  AppState,
+  Platform,
+} from 'react-native';
 import { useFonts } from 'expo-font';
 import * as ExpoLinking from 'expo-linking';
 import { AuthScreen, MobileUser } from './src/screens/AuthScreen';
 import { HomeScreen } from './src/screens/HomeScreen';
+import { OfflineScreen } from './src/screens/OfflineScreen';
 import { COLORS } from './src/theme/colors';
 import { MobileLanguage } from './src/i18n/translations';
 import {
+  MobileOfflinePlan,
   clearMobileSession,
   completeGoogleCallbackUrlMobile,
+  isMobileCurrentlyOffline,
+  loadMobileUserPlan,
   maskEmailMobile,
+  probeMobileConnection,
+  readLastKnownOfflineUser,
   restoreMobileSession,
+  saveMobileUserPlan,
+  subscribeMobileConnectivity,
 } from './src/services/api';
 
 export default function App() {
   const [lang, setLang] = useState<MobileLanguage>('en');
   const [user, setUser] = useState<MobileUser | null>(null);
+  const [lastKnownOfflineUser, setLastKnownOfflineUser] =
+    useState<MobileUser | null>(null);
   const [isRestoringSession, setIsRestoringSession] = useState<boolean>(true);
+  const [isConnectionDown, setIsConnectionDown] = useState<boolean>(
+    isMobileCurrentlyOffline()
+  );
+  const [appUserPlan, setAppUserPlan] = useState<MobileOfflinePlan>('free');
 
   const [fontsLoaded] = useFonts({
     'Tajawal': require('./assets/Tajawal/Tajawal-Regular.ttf'),
@@ -45,6 +67,11 @@ export default function App() {
             id: String(oauthUser.id),
             displayName: oauthUser.username,
             maskedEmail: maskEmailMobile(oauthUser.email),
+            isPro: Boolean(
+              oauthUser.is_pro ||
+                oauthUser.plan === 'pro' ||
+                oauthUser.plan === 'premium'
+            ),
           });
           return true;
         }
@@ -55,6 +82,16 @@ export default function App() {
     };
 
     (async () => {
+      const knownOffline = await readLastKnownOfflineUser();
+      if (!cancelled && knownOffline) {
+        setLastKnownOfflineUser({
+          id: String(knownOffline.id),
+          displayName: knownOffline.username,
+          maskedEmail: maskEmailMobile(knownOffline.email),
+          isPro: Boolean(knownOffline.is_pro),
+        });
+      }
+
       const initialUrl = await ExpoLinking.getInitialURL().catch(() => null);
       const handledByOAuth = await handleDeepLinkUrl(initialUrl);
       if (!handledByOAuth) {
@@ -64,6 +101,11 @@ export default function App() {
             id: String(currentUser.id),
             displayName: currentUser.username,
             maskedEmail: maskEmailMobile(currentUser.email),
+            isPro: Boolean(
+              currentUser.is_pro ||
+                currentUser.plan === 'pro' ||
+                currentUser.plan === 'premium'
+            ),
           });
         }
       }
@@ -76,11 +118,52 @@ export default function App() {
       void handleDeepLinkUrl(event.url);
     });
 
+    const unsubConn = subscribeMobileConnectivity((offline) => {
+      if (!cancelled) {
+        setIsConnectionDown(offline);
+      }
+    });
+
+    // Probe connection immediately and periodically so dropping Wi-Fi / data switches the whole app to OfflineScreen
+    void probeMobileConnection();
+    const intervalId = setInterval(() => {
+      void probeMobileConnection();
+    }, 8000);
+
+    const appStateSub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active') {
+        void probeMobileConnection();
+      }
+    });
+
     return () => {
       cancelled = true;
       sub.remove();
+      unsubConn();
+      clearInterval(intervalId);
+      appStateSub.remove();
     };
   }, []);
+
+  useEffect(() => {
+    const activeOfflineOwner = user || lastKnownOfflineUser;
+    if (user) {
+      setLastKnownOfflineUser(user);
+    }
+    if (!activeOfflineOwner) {
+      setAppUserPlan('free');
+      return;
+    }
+    let cancelled = false;
+    loadMobileUserPlan(activeOfflineOwner.id, activeOfflineOwner.isPro).then(
+      (plan) => {
+        if (!cancelled) setAppUserPlan(plan);
+      }
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [user, lastKnownOfflineUser]);
 
   const toggleLanguage = () => {
     setLang((prev) => (prev === 'en' ? 'ar' : 'en'));
@@ -95,10 +178,33 @@ export default function App() {
     );
   }
 
+  const offlineFallbackUser: MobileUser =
+    user ||
+    lastKnownOfflineUser || {
+      id: 'guest',
+      displayName: lang === 'ar' ? 'مستمع' : 'Listener',
+      maskedEmail: '',
+    };
+
   return (
     <SafeAreaView style={styles.root}>
       <StatusBar barStyle="light-content" />
-      {!user ? (
+      {isConnectionDown ? (
+        /* When connection is down, the ENTIRE app becomes only the single Offline Downloads page */
+        <OfflineScreen
+          lang={lang}
+          user={offlineFallbackUser}
+          userPlan={appUserPlan}
+          isFullAppOfflineMode
+          onRetryConnection={probeMobileConnection}
+          onUpgradeToPro={() => {
+            setAppUserPlan('pro');
+            if (user) {
+              void saveMobileUserPlan(user.id, 'pro');
+            }
+          }}
+        />
+      ) : !user ? (
         <AuthScreen
           lang={lang}
           onToggleLang={toggleLanguage}

@@ -22,7 +22,9 @@ import { MobileUser } from './AuthScreen';
 import {
   ApiPlaylistDetail,
   DEFAULT_MOBILE_NOTIFICATION_PREFS,
+  FREE_OFFLINE_SURAH_LIMIT,
   MobileNotificationPrefs,
+  MobileOfflinePlan,
   MobileRecentRecitation,
   clearMobileRecentRecitations,
   clearMobileSession,
@@ -69,6 +71,8 @@ import {
   MobileReciterPortrait,
   ChevronDownIcon,
   ChevronUpIcon,
+  CrownProIcon,
+  OfflineCloudIcon,
 } from '../components/HomeIcons';
 
 const MUSLIM_AVATAR = require('../../assets/young.png');
@@ -148,6 +152,10 @@ interface ProfileScreenProps {
   onLogout: () => void;
   onBackToHome: () => void;
   onOpenPlaylist?: (playlistId: number) => void;
+  onOpenOfflineMode?: () => void;
+  offlineDownloadsCount?: number;
+  userPlan?: MobileOfflinePlan;
+  onToggleProPlan?: () => void;
   avatarUri?: string | null;
   onAvatarChange?: (newUri: string | null) => void;
   favoriteReciterId?: string;
@@ -163,6 +171,10 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
   onLogout,
   onBackToHome,
   onOpenPlaylist,
+  onOpenOfflineMode,
+  offlineDownloadsCount = 0,
+  userPlan = 'free',
+  onToggleProPlan,
   avatarUri: externalAvatarUri,
   onAvatarChange,
   favoriteReciterId: externalFavoriteReciterId,
@@ -800,6 +812,40 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
           >
             {displayName}
           </Text>
+
+          <View
+            style={[
+              styles.profilePlanBadge,
+              (userPlan === 'pro' || user.isPro) && styles.profilePlanBadgePro,
+              isRtl && styles.rtlRow,
+            ]}
+          >
+            <CrownProIcon
+              size={13}
+              color={userPlan === 'pro' || user.isPro ? '#F0CE63' : '#8A9E96'}
+            />
+            <Text
+              style={[
+                styles.profilePlanBadgeText,
+                (userPlan === 'pro' || user.isPro) &&
+                  styles.profilePlanBadgeTextPro,
+              ]}
+            >
+              {userPlan === 'pro' || user.isPro
+                ? lang === 'ar'
+                  ? 'مشترك Pro • تحميل غير محدود'
+                  : 'Pro Member • Unlimited Offline'
+                : lang === 'ar'
+                  ? `مجاني • ${Math.min(
+                      offlineDownloadsCount,
+                      FREE_OFFLINE_SURAH_LIMIT
+                    )}/${FREE_OFFLINE_SURAH_LIMIT} سور أوفلاين`
+                  : `Free Plan • ${Math.min(
+                      offlineDownloadsCount,
+                      FREE_OFFLINE_SURAH_LIMIT
+                    )}/${FREE_OFFLINE_SURAH_LIMIT} Offline Surahs`}
+            </Text>
+          </View>
           
           {avatarNotice && (
             <Text style={styles.avatarNoticeText}>{avatarNotice}</Text>
@@ -958,7 +1004,78 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
               </View>
             </TouchableOpacity>
 
-            {/* 2. قوائمي المحفوظة */}
+            {/* 2. الاستماع بدون إنترنت (Offline Downloads) */}
+            <TouchableOpacity
+              style={[styles.menuOptionRow, isRtl && styles.rtlRow]}
+              onPress={() => onOpenOfflineMode?.()}
+              activeOpacity={0.7}
+            >
+              <View style={[styles.menuRowLeftGroup, isRtl && styles.rtlRow]}>
+                <OfflineCloudIcon size={20} color="#D4AF37" />
+                <Text style={styles.menuOptionLabel}>
+                  {lang === 'ar'
+                    ? 'التحميلات (الاستماع بدون إنترنت)'
+                    : 'Offline Downloads'}
+                </Text>
+              </View>
+              <View style={[styles.menuRightMetaGroup, isRtl && styles.rtlRow]}>
+                <Text style={styles.menuOfflineCountTag}>
+                  {userPlan === 'pro' || user.isPro
+                    ? `${offlineDownloadsCount} ${
+                        lang === 'ar' ? 'سور' : 'saved'
+                      }`
+                    : `${Math.min(
+                        offlineDownloadsCount,
+                        FREE_OFFLINE_SURAH_LIMIT
+                      )}/${FREE_OFFLINE_SURAH_LIMIT}`}
+                </Text>
+                <View
+                  style={[
+                    styles.chevronArrowBox,
+                    isRtl && styles.chevronFlipped,
+                  ]}
+                >
+                  <ChevronRightIcon size={16} color="#6B8E7C" />
+                </View>
+              </View>
+            </TouchableOpacity>
+
+            {/* 2b. خطة الاشتراك Pro (Paid Pro Unlimited Offline Toggle) */}
+            {onToggleProPlan && (
+              <TouchableOpacity
+                style={[styles.menuOptionRow, isRtl && styles.rtlRow]}
+                onPress={onToggleProPlan}
+                activeOpacity={0.7}
+              >
+                <View style={[styles.menuRowLeftGroup, isRtl && styles.rtlRow]}>
+                  <CrownProIcon
+                    size={20}
+                    color={
+                      userPlan === 'pro' || user.isPro ? '#F0CE63' : '#8A9E96'
+                    }
+                  />
+                  <Text style={styles.menuOptionLabel}>
+                    {userPlan === 'pro' || user.isPro
+                      ? lang === 'ar'
+                        ? 'اشتراك Pro مفعل (تحميل غير محدود)'
+                        : 'Pro Subscription Active (Unlimited)'
+                      : lang === 'ar'
+                        ? 'الترقية إلى Pro (تحميل سور غير محدود)'
+                        : 'Upgrade to Pro (Unlimited Downloads)'}
+                  </Text>
+                </View>
+                <View
+                  style={[
+                    styles.chevronArrowBox,
+                    isRtl && styles.chevronFlipped,
+                  ]}
+                >
+                  <ChevronRightIcon size={16} color="#D4AF37" />
+                </View>
+              </TouchableOpacity>
+            )}
+
+            {/* 3. قوائمي المحفوظة */}
             <TouchableOpacity
               style={[styles.menuOptionRow, isRtl && styles.rtlRow]}
               onPress={() => setActiveModal('favPlaylists')}
@@ -2402,8 +2519,30 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: '#FFFFFF',
     letterSpacing: 0.2,
-    marginBottom: 4,
+    marginBottom: 6,
     textAlign: 'center',
+  },
+  profilePlanBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    borderRadius: 14,
+    backgroundColor: '#133A30',
+    marginTop: 2,
+  },
+  profilePlanBadgePro: {
+    backgroundColor: 'rgba(212, 175, 55, 0.16)',
+  },
+  profilePlanBadgeText: {
+    fontFamily: FONTS.tajawal,
+    fontSize: 11.5,
+    fontWeight: '700',
+    color: '#9CB2A9',
+  },
+  profilePlanBadgeTextPro: {
+    color: '#F0CE63',
   },
   changePhotoInlineBtn: {
     paddingVertical: 4,
@@ -2546,6 +2685,17 @@ const styles = StyleSheet.create({
   },
   chevronArrowBox: {
     paddingHorizontal: 4,
+  },
+  menuRightMetaGroup: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  menuOfflineCountTag: {
+    fontFamily: FONTS.tajawal,
+    fontSize: 11.5,
+    fontWeight: '700',
+    color: '#D4AF37',
   },
   chevronFlipped: {
     transform: [{ rotate: '180deg' }],
