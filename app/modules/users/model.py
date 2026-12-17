@@ -21,6 +21,10 @@ class UserBase(SQLModel):
 
   is_verified: bool = False
 
+  is_pro: bool = False
+
+  download_count: int = 0
+
   join_method: JoinMethod
 
 
