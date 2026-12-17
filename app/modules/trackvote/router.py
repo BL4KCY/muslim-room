@@ -1,9 +1,5 @@
-from pathlib import Path
+from fastapi import APIRouter, status
 
-from fastapi import APIRouter, HTTPException, status
-from fastapi.responses import HTMLResponse
-
-from app.core.config import get_settings
 from app.dependences import SessionDep
 from app.modules.playlists.router import Publisher, UserId, run_db
 from app.modules.trackvote import service
@@ -169,14 +165,3 @@ async def advance(
   detail, events = await run_db(session, service.advance, user_id, event_id)
   await announce(publisher, events)
   return detail
-
-
-page_router = APIRouter(tags=["trackvote"])
-TEST_PAGE = Path(__file__).with_name("test_page.html")
-
-
-@page_router.get("/trackvote-test", include_in_schema=False)
-async def test_page():
-  if not get_settings().debug:
-    raise HTTPException(status.HTTP_404_NOT_FOUND)
-  return HTMLResponse(TEST_PAGE.read_text(encoding="utf-8"))

@@ -352,8 +352,6 @@ def test_db_access_checker(client, users, publisher, engine):
     assert not can("alice", room)
 
 
-def test_test_page_is_served(client):
-  assert "Track vote test page" in client.get("/api/v1/trackvote-test").text
 
 
 def test_routing_checker_sends_rooms_to_the_right_checker():

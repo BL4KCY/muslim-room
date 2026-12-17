@@ -357,5 +357,3 @@ def test_db_access_checker(client, users, publisher, engine, session):
     assert not can("alice", room)
 
 
-def test_test_page_is_served(client):
-  assert "Playlist test page" in client.get("/api/v1/playlist-test").text
