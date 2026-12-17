@@ -18,7 +18,10 @@ venv/
 .docker/
 .env
 
-# uv
-uv.lock
-dev.db
-note.txt
+graphify-out
+.agents
+.opencode
+.vscode
+AGENTS.md
+skills-lock.json
+.gitignore
