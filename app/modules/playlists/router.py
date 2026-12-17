@@ -1,14 +1,11 @@
 from collections.abc import Callable
-from pathlib import Path
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, status
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import HTMLResponse
 from redis.asyncio import Redis
 from sqlmodel import Session
 
-from app.core.config import get_settings
 from app.dependences import SessionDep
 from app.modules.playlists import service
 from app.modules.playlists.events import announce, get_publisher
@@ -207,14 +204,3 @@ async def search_reciters(_user: UserId, catalog: QuranDep, search: str = ""):
 @quran_router.get("/reciters/{reciter_id}", response_model=ReciterDetail)
 async def get_reciter(reciter_id: int, _user: UserId, catalog: QuranDep):
   return await catalog.get_reciter(reciter_id)
-
-
-page_router = APIRouter(tags=["playlists"])
-TEST_PAGE = Path(__file__).with_name("test_page.html")
-
-
-@page_router.get("/playlist-test", include_in_schema=False)
-async def test_page():
-  if not get_settings().debug:
-    raise HTTPException(status.HTTP_404_NOT_FOUND)
-  return HTMLResponse(TEST_PAGE.read_text(encoding="utf-8"))
