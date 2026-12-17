@@ -3,15 +3,15 @@ import { NextRequest, NextResponse } from 'next/server';
 
 export const dynamic = 'force-dynamic';
 
-const DEFAULT_MAX_AGE_SECONDS = 30 * 60;
-const MAX_ALLOWED_AGE_SECONDS = 7 * 24 * 60 * 60;
+const BACKEND_ACCESS_COOKIE = process.env.AUTH_COOKIE_NAME || 'mr_access';
+const BACKEND_REFRESH_COOKIE = process.env.REFRESH_COOKIE_NAME || 'mr_refresh';
 const CSRF_MAX_AGE_SECONDS = 24 * 60 * 60;
 
 function getBackendOrigin(): string {
   return (
     process.env.BACKEND_URL ||
     process.env.NEXT_PUBLIC_API_URL ||
-    'http://127.0.0.1:8000'
+    'http://localhost:8000'
   )
     .replace(/\/+$/, '')
     .replace(/\/api\/v1$/, '');
@@ -26,14 +26,9 @@ function isSecureRequest(req: NextRequest): boolean {
   return false;
 }
 
-function getCookieNames(isHttps: boolean): {
-  sessionCookie: string;
-  csrfCookie: string;
-} {
-  // TODO(security): __Host- prefix requires Secure=true over HTTPS; plain-HTTP loopback dev uses strict HttpOnly fallback names.
-  return isHttps
-    ? { sessionCookie: '__Host-qr_session', csrfCookie: '__Host-qr_csrf' }
-    : { sessionCookie: 'qr_dev_session', csrfCookie: 'qr_dev_csrf' };
+function getCsrfCookieName(isHttps: boolean): string {
+  // TODO(security): __Host- prefix requires Secure=true over HTTPS; plain-HTTP loopback dev uses strict fallback name.
+  return isHttps ? '__Host-qr_csrf' : 'qr_dev_csrf';
 }
 
 function buildSecurityHeaders(): Record<string, string> {
@@ -43,23 +38,6 @@ function buildSecurityHeaders(): Record<string, string> {
     'X-Frame-Options': 'DENY',
     'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'",
   };
-}
-
-function extractVerifiedJwtMaxAge(token: string): number {
-  try {
-    const parts = token.split('.');
-    if (parts.length !== 3) return DEFAULT_MAX_AGE_SECONDS;
-    const payloadJson = Buffer.from(parts[1], 'base64url').toString('utf8');
-    const payload = JSON.parse(payloadJson) as { exp?: unknown };
-    if (typeof payload.exp === 'number' && Number.isFinite(payload.exp)) {
-      const remaining = Math.floor(payload.exp - Date.now() / 1000);
-      if (remaining <= 0) return 0;
-      return Math.min(remaining, MAX_ALLOWED_AGE_SECONDS);
-    }
-  } catch {
-    // Fallback to default expiration when payload is not standard base64url JSON
-  }
-  return DEFAULT_MAX_AGE_SECONDS;
 }
 
 function verifyCsrfAndOrigin(req: NextRequest, isHttps: boolean): boolean {
@@ -76,7 +54,7 @@ function verifyCsrfAndOrigin(req: NextRequest, isHttps: boolean): boolean {
     }
   }
 
-  const { csrfCookie } = getCookieNames(isHttps);
+  const csrfCookie = getCsrfCookieName(isHttps);
   const cookieToken =
     req.cookies.get(csrfCookie)?.value ||
     req.cookies.get('__Host-qr_csrf')?.value ||
@@ -97,12 +75,52 @@ function verifyCsrfAndOrigin(req: NextRequest, isHttps: boolean): boolean {
   return crypto.timingSafeEqual(a, b);
 }
 
-async function fetchVerifiedBackendUser(token: string): Promise<unknown | null> {
+function forwardBackendSetCookies(
+  backendRes: Response,
+  nextRes: NextResponse
+): void {
+  const setCookies =
+    typeof backendRes.headers.getSetCookie === 'function'
+      ? backendRes.headers.getSetCookie()
+      : [backendRes.headers.get('set-cookie') || ''].filter(Boolean);
+
+  for (const cookieStr of setCookies) {
+    if (cookieStr) {
+      nextRes.headers.append('Set-Cookie', cookieStr);
+    }
+  }
+}
+
+function clearLegacyAndBackendCookies(
+  res: NextResponse,
+  isHttps: boolean
+): void {
+  for (const name of [
+    BACKEND_ACCESS_COOKIE,
+    BACKEND_REFRESH_COOKIE,
+    'qr_dev_session',
+    ...(isHttps ? ['__Host-qr_session'] : []),
+  ]) {
+    res.cookies.set({
+      name,
+      value: '',
+      httpOnly: true,
+      secure: isHttps,
+      sameSite: 'lax',
+      path: '/',
+      maxAge: 0,
+    });
+  }
+}
+
+async function fetchBackendUserWithToken(token: string): Promise<unknown | null> {
   try {
-    const res = await fetch(`${getBackendOrigin()}/api/v1/users/me`, {
+    const backendOrigin = getBackendOrigin();
+    const res = await fetch(`${backendOrigin}/api/v1/users/me`, {
       method: 'GET',
       headers: {
         Authorization: `Bearer ${token}`,
+        Cookie: `${BACKEND_ACCESS_COOKIE}=${token}`,
         Accept: 'application/json',
       },
       cache: 'no-store',
@@ -114,22 +132,9 @@ async function fetchVerifiedBackendUser(token: string): Promise<unknown | null> 
   }
 }
 
-function clearSessionCookies(res: NextResponse, isHttps: boolean): void {
-  const { sessionCookie } = getCookieNames(isHttps);
-  res.cookies.set({
-    name: sessionCookie,
-    value: '',
-    httpOnly: true,
-    secure: isHttps,
-    sameSite: 'lax',
-    path: '/',
-    maxAge: 0,
-  });
-}
-
 export async function GET(req: NextRequest): Promise<NextResponse> {
   const isHttps = isSecureRequest(req);
-  const { sessionCookie, csrfCookie } = getCookieNames(isHttps);
+  const csrfCookie = getCsrfCookieName(isHttps);
 
   let csrfToken = req.cookies.get(csrfCookie)?.value || '';
   const needsNewCsrf = !/^[0-9a-f]{64}$/i.test(csrfToken);
@@ -152,91 +157,81 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
     return res;
   };
 
-  const token =
-    req.cookies.get(sessionCookie)?.value ||
-    req.cookies.get('__Host-qr_session')?.value ||
-    req.cookies.get('qr_dev_session')?.value ||
-    '';
+  const accessCookie = req.cookies.get(BACKEND_ACCESS_COOKIE)?.value || '';
+  const refreshCookie = req.cookies.get(BACKEND_REFRESH_COOKIE)?.value || '';
 
-  if (!token) {
-    const res = NextResponse.json(
-      { authenticated: false, csrfToken },
-      { status: 200, headers: buildSecurityHeaders() }
-    );
-    return attachCsrfIfNeeded(res);
+  if (accessCookie) {
+    const backendUser = await fetchBackendUserWithToken(accessCookie);
+    if (backendUser) {
+      const res = NextResponse.json(
+        {
+          authenticated: true,
+          token: accessCookie,
+          user: backendUser,
+          csrfToken,
+        },
+        { status: 200, headers: buildSecurityHeaders() }
+      );
+      return attachCsrfIfNeeded(res);
+    }
   }
 
-  const backendUser = await fetchVerifiedBackendUser(token);
-  if (!backendUser) {
-    const res = NextResponse.json(
-      { authenticated: false, csrfToken },
-      { status: 200, headers: buildSecurityHeaders() }
-    );
-    clearSessionCookies(res, isHttps);
-    return attachCsrfIfNeeded(res);
+  if (refreshCookie) {
+    try {
+      const backendOrigin = getBackendOrigin();
+      const refreshRes = await fetch(`${backendOrigin}/api/v1/auth/refresh`, {
+        method: 'POST',
+        headers: {
+          Cookie: `${BACKEND_REFRESH_COOKIE}=${refreshCookie}`,
+          Origin: backendOrigin,
+          Accept: 'application/json',
+        },
+        cache: 'no-store',
+      });
+
+      if (refreshRes.ok) {
+        const refreshData = (await refreshRes.json().catch(() => null)) as {
+          access_token?: unknown;
+        } | null;
+        const rotatedToken =
+          typeof refreshData?.access_token === 'string'
+            ? refreshData.access_token
+            : '';
+        if (rotatedToken) {
+          const backendUser = await fetchBackendUserWithToken(rotatedToken);
+          if (backendUser) {
+            const res = NextResponse.json(
+              {
+                authenticated: true,
+                token: rotatedToken,
+                user: backendUser,
+                csrfToken,
+              },
+              { status: 200, headers: buildSecurityHeaders() }
+            );
+            forwardBackendSetCookies(refreshRes, res);
+            return attachCsrfIfNeeded(res);
+          }
+        }
+      } else if (refreshRes.status === 401) {
+        const res = NextResponse.json(
+          { authenticated: false, csrfToken },
+          { status: 200, headers: buildSecurityHeaders() }
+        );
+        forwardBackendSetCookies(refreshRes, res);
+        clearLegacyAndBackendCookies(res, isHttps);
+        return attachCsrfIfNeeded(res);
+      }
+    } catch {
+      // Fail closed if backend refresh is unreachable
+    }
   }
 
   const res = NextResponse.json(
-    {
-      authenticated: true,
-      token,
-      user: backendUser,
-      csrfToken,
-    },
+    { authenticated: false, csrfToken },
     { status: 200, headers: buildSecurityHeaders() }
   );
   return attachCsrfIfNeeded(res);
-}
-
-export async function POST(req: NextRequest): Promise<NextResponse> {
-  const isHttps = isSecureRequest(req);
-  if (!verifyCsrfAndOrigin(req, isHttps)) {
-    return NextResponse.json(
-      { detail: 'CSRF validation failed.' },
-      { status: 403, headers: buildSecurityHeaders() }
-    );
-  }
-
-  const body = (await req.json().catch(() => null)) as { token?: unknown } | null;
-  const token = typeof body?.token === 'string' ? body.token.trim() : '';
-  if (token.length < 16 || token.length > 4096) {
-    return NextResponse.json(
-      { detail: 'Invalid session token.' },
-      { status: 400, headers: buildSecurityHeaders() }
-    );
-  }
-
-  const backendUser = await fetchVerifiedBackendUser(token);
-  if (!backendUser) {
-    return NextResponse.json(
-      { detail: 'Unauthorized token.' },
-      { status: 401, headers: buildSecurityHeaders() }
-    );
-  }
-
-  const maxAge = extractVerifiedJwtMaxAge(token);
-  if (maxAge <= 0) {
-    return NextResponse.json(
-      { detail: 'Expired token.' },
-      { status: 401, headers: buildSecurityHeaders() }
-    );
-  }
-
-  const { sessionCookie } = getCookieNames(isHttps);
-  const res = NextResponse.json(
-    { authenticated: true, user: backendUser },
-    { status: 200, headers: buildSecurityHeaders() }
-  );
-  res.cookies.set({
-    name: sessionCookie,
-    value: token,
-    httpOnly: true,
-    secure: isHttps,
-    sameSite: 'lax',
-    path: '/',
-    maxAge,
-  });
-  return res;
 }
 
 export async function DELETE(req: NextRequest): Promise<NextResponse> {
@@ -252,6 +247,39 @@ export async function DELETE(req: NextRequest): Promise<NextResponse> {
     { authenticated: false },
     { status: 200, headers: buildSecurityHeaders() }
   );
-  clearSessionCookies(res, isHttps);
+
+  const accessCookie = req.cookies.get(BACKEND_ACCESS_COOKIE)?.value || '';
+  const refreshCookie = req.cookies.get(BACKEND_REFRESH_COOKIE)?.value || '';
+
+  if (accessCookie || refreshCookie) {
+    try {
+      const backendOrigin = getBackendOrigin();
+      const cookieParts: string[] = [];
+      if (accessCookie) {
+        cookieParts.push(`${BACKEND_ACCESS_COOKIE}=${accessCookie}`);
+      }
+      if (refreshCookie) {
+        cookieParts.push(`${BACKEND_REFRESH_COOKIE}=${refreshCookie}`);
+      }
+      const headers: Record<string, string> = {
+        Cookie: cookieParts.join('; '),
+        Origin: backendOrigin,
+        Accept: 'application/json',
+      };
+      if (accessCookie) {
+        headers['Authorization'] = `Bearer ${accessCookie}`;
+      }
+      const logoutRes = await fetch(`${backendOrigin}/api/v1/auth/logout`, {
+        method: 'POST',
+        headers,
+        cache: 'no-store',
+      });
+      forwardBackendSetCookies(logoutRes, res);
+    } catch {
+      // Still clear cookies locally if backend is unreachable
+    }
+  }
+
+  clearLegacyAndBackendCookies(res, isHttps);
   return res;
 }

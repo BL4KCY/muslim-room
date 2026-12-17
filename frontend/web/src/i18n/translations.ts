@@ -21,8 +21,6 @@ export const TRANSLATIONS = {
       'Gather in tranquil live audio rooms (Halaqahs) to listen to world-renowned Qaris in real time, follow Uthmani script together, and vote on the next Surah passage.',
     ctaEnterMajlis: 'Start Listening Together',
     ctaCreateRoom: 'Explore Live Rooms',
-    livePreviewBadge: 'LIVE ROOM PREVIEW • 184 FRIENDS LISTENING',
-    livePreviewHost: 'Jumu’ah Nur Circle • Hosted by Sheikh Tariq',
     feature1Title: 'Synchronized Listening & Reading',
     feature1Desc:
       'Every attendee hears the exact same Ayah at the same moment with synchronized Uthmani script and translation.',
@@ -102,8 +100,6 @@ export const TRANSLATIONS = {
       'اجتمع مع أحبتك في حلقات استماع وتدبر مباشرة، تابع الآيات بالرسم العثماني في نفس اللحظة، وصوّت للسورة والقارئ القادم.',
     ctaEnterMajlis: 'ابدأ الاستماع مع أصدقائك',
     ctaCreateRoom: 'استكشف المجالس النشطة',
-    livePreviewBadge: 'معاينة لمجلس مباشر • 184 صديقاً يستمعون الآن',
-    livePreviewHost: 'حلقة نور الجمعة • بإشراف الشيخ طارق',
     feature1Title: 'استماع وقراءة متزامنة',
     feature1Desc:
       'يستمع جميع الأصدقاء في الغرفة لنفس الآية في ذات اللحظة مع عرض متزامن للمصحف العثماني والتفسير.',

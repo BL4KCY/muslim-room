@@ -16,7 +16,10 @@ import {
   buildMobileHeaders,
   getMobileApiBaseUrl,
   extractMobileApiError,
+  isMobileNetworkOfflineError,
   loginMobile,
+  mobileFetch,
+  reportMobileConnectionState,
   signInWithGoogleMobile,
 } from '../services/api';
 import { VerifyEmailScreen } from './VerifyEmailScreen';
@@ -31,6 +34,7 @@ export interface MobileUser {
   id: string;
   displayName: string;
   maskedEmail: string;
+  isPro?: boolean;
 }
 
 interface AuthScreenProps {
@@ -95,7 +99,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     setIsSubmitting(true);
     try {
       if (isSignup) {
-        const regRes = await fetch(`${getMobileApiBaseUrl()}/auth/register`, {
+        const regRes = await mobileFetch(`${getMobileApiBaseUrl()}/auth/register`, {
           method: 'POST',
           headers: buildMobileHeaders(),
           body: JSON.stringify({
@@ -126,6 +130,10 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
 
       await completeLogin(trimmedUsername, password);
     } catch (err) {
+      if (isMobileNetworkOfflineError(err)) {
+        reportMobileConnectionState(false);
+        return;
+      }
       const msg =
         err instanceof Error
           ? err.message
@@ -142,6 +150,11 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
       id: String(currentUser.id),
       displayName: currentUser.username,
       maskedEmail: maskEmailMobile(currentUser.email),
+      isPro: Boolean(
+        currentUser.is_pro ||
+          currentUser.plan === 'pro' ||
+          currentUser.plan === 'premium'
+      ),
     });
   };
 
@@ -170,8 +183,17 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
         id: String(currentUser.id),
         displayName: currentUser.username,
         maskedEmail: maskEmailMobile(currentUser.email),
+        isPro: Boolean(
+          currentUser.is_pro ||
+            currentUser.plan === 'pro' ||
+            currentUser.plan === 'premium'
+        ),
       });
     } catch (err) {
+      if (isMobileNetworkOfflineError(err)) {
+        reportMobileConnectionState(false);
+        return;
+      }
       const msg =
         err instanceof Error
           ? err.message

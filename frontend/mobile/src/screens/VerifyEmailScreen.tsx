@@ -12,7 +12,12 @@ import {
 } from 'react-native';
 import { FONTS } from '../theme/colors';
 import { MushafEmblem } from '../components/MushafEmblem';
-import { VERIFICATION_CODE_LENGTH, verifyEmailMobile } from '../services/api';
+import {
+  VERIFICATION_CODE_LENGTH,
+  isMobileNetworkOfflineError,
+  reportMobileConnectionState,
+  verifyEmailMobile,
+} from '../services/api';
 import { MobileLanguage, MOBILE_TRANSLATIONS } from '../i18n/translations';
 
 //=========================== IMPORTS  ===================================
@@ -67,6 +72,10 @@ export const VerifyEmailScreen: React.FC<VerifyEmailScreenProps> = ({
       setIsVerified(true);
       await onVerified();
     } catch (err) {
+      if (isMobileNetworkOfflineError(err)) {
+        reportMobileConnectionState(false);
+        return;
+      }
       setErrorMessage(
         err instanceof Error
           ? err.message

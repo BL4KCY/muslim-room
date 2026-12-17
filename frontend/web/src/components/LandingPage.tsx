@@ -12,7 +12,6 @@ import {
   RiwayahType,
   WebSurahItem,
   buildSurahAudioUrl,
-  formatSurahDuration,
   resolveReciterMp3Target,
   resolveWebTrackDisplay,
   resolveWebVoteTrackRef,
@@ -2556,11 +2555,11 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                     <div className="col-span-2 text-end">
                       {canUserAddSurat
                         ? lang === 'ar'
-                          ? 'المدة / ترتيب'
-                          : 'Duration / Edit'
+                          ? 'الآيات / ترتيب'
+                          : 'Ayahs / Edit'
                         : lang === 'ar'
-                          ? 'المدة'
-                          : 'Duration'}
+                          ? 'الآيات'
+                          : 'Ayahs'}
                     </div>
                   </div>
 
@@ -2634,13 +2633,17 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                             {trk.added_by_username ? `@${trk.added_by_username}` : '—'}
                           </div>
 
-                          {/* Column 4: Duration + Reorder / Remove Controls */}
+                          {/* Column 4: Ayah Count + Reorder / Remove Controls */}
                           <div
                             className="col-span-2 flex items-center justify-end gap-1.5"
                             onClick={(e) => e.stopPropagation()}
                           >
-                            <span className="text-xs font-mono text-[#9cb2a9] me-1 hidden sm:inline">
-                              {surah ? formatSurahDuration(surah) : ''}
+                            <span className="text-xs text-[#9cb2a9] me-1 hidden sm:inline">
+                              {surah
+                                ? lang === 'ar'
+                                  ? `${surah.ayahsCount} آية`
+                                  : `${surah.ayahsCount} Ayahs`
+                                : ''}
                             </span>
 
                             {canUserAddSurat && (
@@ -3591,7 +3594,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 >
                   {WEB_QURAN_SURAHS.map((s) => (
                     <option key={s.number} value={s.number}>
-                      {s.number}. {lang === 'ar' ? s.nameAr : `${s.nameEn} (${formatSurahDuration(s)})`}
+                      {s.number}.{' '}
+                      {lang === 'ar'
+                        ? `${s.nameAr} (${s.ayahsCount} آية)`
+                        : `${s.nameEn} (${s.ayahsCount} Ayahs)`}
                     </option>
                   ))}
                 </select>

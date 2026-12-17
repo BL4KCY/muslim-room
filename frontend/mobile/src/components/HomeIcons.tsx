@@ -564,6 +564,76 @@ export const DragHandleIcon: React.FC<IconProps> = ({ size = 18, color = '#8A9E9
   </Svg>
 );
 
+export const DownloadIcon: React.FC<IconProps> = ({ size = 18, color = '#D4AF37' }) => (
+  <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+    <Path
+      d="M21 15V19C21 20.1046 20.1046 21 19 21H5C3.89543 21 3 20.1046 3 19V15"
+      stroke={color}
+      strokeWidth="1.9"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+    <Path
+      d="M7 10L12 15L17 10"
+      stroke={color}
+      strokeWidth="1.9"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+    <Path
+      d="M12 15V3"
+      stroke={color}
+      strokeWidth="1.9"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+  </Svg>
+);
+
+export const DownloadedCheckIcon: React.FC<IconProps> = ({ size = 18, color = '#2DD4BF' }) => (
+  <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+    <Circle cx="12" cy="12" r="9.5" stroke={color} strokeWidth="1.8" />
+    <Path
+      d="M8.2 12.3L10.8 14.9L15.8 9.5"
+      stroke={color}
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+  </Svg>
+);
+
+export const OfflineCloudIcon: React.FC<IconProps> = ({ size = 20, color = '#D4AF37' }) => (
+  <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+    <Path
+      d="M18 10H16.74C16.07 6.59 13.08 4 9.5 4C5.36 4 2 7.36 2 11.5C2 15.64 5.36 19 9.5 19H18C20.21 19 22 17.21 22 15C22 12.79 20.21 10 18 10Z"
+      stroke={color}
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+    <Path
+      d="M12 10V15.5M12 15.5L9.5 13M12 15.5L14.5 13"
+      stroke={color}
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+  </Svg>
+);
+
+export const CrownProIcon: React.FC<IconProps> = ({ size = 18, color = '#D4AF37' }) => (
+  <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+    <Path
+      d="M3 18H21M4 15L2.5 7L8.5 11L12 5L15.5 11L21.5 7L20 15H4Z"
+      stroke={color}
+      strokeWidth="1.85"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+  </Svg>
+);
+
 export const MobileReciterPortrait: React.FC<{
   imageUrl?: string;
   portraitStyle: 'gulf' | 'azhari' | 'maghrebi';

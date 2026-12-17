@@ -11,6 +11,7 @@ import {
   Platform,
   Modal,
   Image,
+  ActivityIndicator,
 } from 'react-native';
 import {
   useAudioPlayer,
@@ -22,19 +23,28 @@ import { MobileUser } from './AuthScreen';
 import {
   ApiPlaylistDetail,
   ApiVoteEventSummary,
+  FREE_OFFLINE_SURAH_LIMIT,
+  MobileOfflineDownload,
+  MobileOfflinePlan,
   MobileRecentRecitation,
   MobileSearchHistoryItem,
+  OfflineDownloadLimitError,
+  buildMobileOfflineDownloadKey,
   clearMobileSearchHistory,
   clearMobileSession,
+  downloadMobileSurahOffline,
   getSavedMobileAvatarUri,
   listPlaylistDetailsMobile,
   listVoteEventsMobile,
   loadMobileFavoriteReciterId,
+  loadMobileOfflineDownloads,
   loadMobileRecentRecitations,
   loadMobileSearchHistory,
+  loadMobileUserPlan,
   recordMobileRecentRecitation,
   recordMobileSearchHistoryItem,
   removeMobileSearchHistoryItem,
+  saveMobileUserPlan,
 } from '../services/api';
 import {
   ALL_QURAN_SURAHS,
@@ -59,6 +69,7 @@ import {
 import { ProfileScreen } from './ProfileScreen';
 import { CommunityScreen } from './CommunityScreen';
 import { PlaylistScreen } from './PlaylistScreen';
+import { OfflineScreen } from './OfflineScreen';
 import {
   SearchIcon,
   CommunityIcon,
@@ -79,6 +90,9 @@ import {
   ArrowBackIcon,
   MobileReciterPortrait,
   QuranBookIcon,
+  DownloadIcon,
+  DownloadedCheckIcon,
+  CrownProIcon,
 } from '../components/HomeIcons';
 
 const MUSLIM_AVATAR = require('../../assets/young.png');
@@ -164,6 +178,38 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   const homePlayerStatus = useAudioPlayerStatus(homePlayer);
   const [avatarUri, setAvatarUri] = useState<string | null>(null);
 
+  // Offline Mode state (accessible manually via Profile -> Offline Downloads)
+  const [isProfileOfflineOpen, setIsProfileOfflineOpen] =
+    useState<boolean>(false);
+  const [offlineDownloads, setOfflineDownloads] = useState<
+    MobileOfflineDownload[]
+  >([]);
+  const [userPlan, setUserPlan] = useState<MobileOfflinePlan>(
+    user.isPro ? 'pro' : 'free'
+  );
+  const [downloadingSurahKey, setDownloadingSurahKey] = useState<string | null>(
+    null
+  );
+  const [homeToast, setHomeToast] = useState<string | null>(null);
+  const [isHomeUpgradeOpen, setIsHomeUpgradeOpen] = useState<boolean>(false);
+
+  const isProUser = userPlan === 'pro' || Boolean(user.isPro);
+
+  const downloadedMapByKey = useMemo(() => {
+    const map = new Map<string, MobileOfflineDownload>();
+    for (const item of offlineDownloads) {
+      map.set(item.key, item);
+    }
+    return map;
+  }, [offlineDownloads]);
+
+  const showHomeToast = (msg: string) => {
+    setHomeToast(msg);
+    setTimeout(() => {
+      setHomeToast((prev) => (prev === msg ? null : prev));
+    }, 3200);
+  };
+
   const favoriteReciter = useMemo(
     () => findReciterById(favoriteReciterId) || FAMOUS_RECITERS[0],
     [favoriteReciterId]
@@ -189,10 +235,16 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     loadMobileSearchHistory(user.id).then((hist) => {
       if (!cancelled) setSearchHistory(hist);
     });
+    loadMobileUserPlan(user.id, user.isPro).then((plan) => {
+      if (!cancelled) setUserPlan(plan);
+    });
+    loadMobileOfflineDownloads(user.id).then((items) => {
+      if (!cancelled) setOfflineDownloads(items);
+    });
     return () => {
       cancelled = true;
     };
-  }, [user.id]);
+  }, [user.id, user.isPro]);
 
   useEffect(() => {
     if (activeTab !== 'home') {
@@ -211,6 +263,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     });
     loadMobileRecentRecitations(user.id).then((items) => {
       if (!cancelled) setRecentRecitations(items);
+    });
+    loadMobileOfflineDownloads(user.id).then((items) => {
+      if (!cancelled) setOfflineDownloads(items);
     });
     listPlaylistDetailsMobile()
       .then((items) => {
@@ -302,16 +357,111 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     setActiveTab('playlist');
   };
 
+  const handleUpgradeToPro = async () => {
+    setUserPlan('pro');
+    await saveMobileUserPlan(user.id, 'pro');
+  };
+
+  const handleToggleProPlanFromProfile = async () => {
+    const nextPlan: MobileOfflinePlan = isProUser ? 'free' : 'pro';
+    setUserPlan(nextPlan);
+    await saveMobileUserPlan(user.id, nextPlan);
+  };
+
+  const handleQuickDownloadCatalogSurah = async (
+    reciter: ReciterItem,
+    surah: SurahItem,
+    riwayah: MobileRiwayah
+  ) => {
+    if (!reciterSupportsRiwayah(reciter, riwayah)) return;
+    const target = resolveMobileReciterMoshaf(reciter, riwayah);
+    const dlKey = buildMobileOfflineDownloadKey(
+      reciter.id,
+      target.riwayah,
+      surah.number
+    );
+
+    if (downloadedMapByKey.has(dlKey)) {
+      showHomeToast(
+        lang === 'ar'
+          ? 'هذه السورة محمّلة مسبقاً — تجدها في حسابي ← التحميلات'
+          : 'Already downloaded — find it in Profile → Offline Downloads'
+      );
+      return;
+    }
+
+    if (downloadingSurahKey) return;
+
+    if (!isProUser && offlineDownloads.length >= FREE_OFFLINE_SURAH_LIMIT) {
+      setIsHomeUpgradeOpen(true);
+      return;
+    }
+
+    const remoteUrl = buildMobileSurahAudioUrl(
+      reciter,
+      target.riwayah,
+      surah.number
+    );
+    if (!remoteUrl) return;
+
+    setDownloadingSurahKey(dlKey);
+    try {
+      const result = await downloadMobileSurahOffline({
+        userId: user.id,
+        isPro: isProUser,
+        surahNumber: surah.number,
+        surahNameEn: surah.nameEn,
+        surahNameAr: surah.nameAr,
+        reciterCatalogId: reciter.id,
+        reciterMp3Id: target.reciterId,
+        moshafId: target.moshafId,
+        reciterNameEn: reciter.nameEn,
+        reciterNameAr: reciter.nameAr,
+        riwayah: target.riwayah,
+        remoteAudioUrl: remoteUrl,
+      });
+      setOfflineDownloads(result.allDownloads);
+      showHomeToast(
+        lang === 'ar'
+          ? `تم تحميل سورة ${surah.nameAr} للاستماع بدون إنترنت`
+          : `Downloaded Surah ${surah.nameEn} for offline listening`
+      );
+    } catch (err) {
+      if (err instanceof OfflineDownloadLimitError) {
+        setIsHomeUpgradeOpen(true);
+      } else {
+        showHomeToast(
+          lang === 'ar'
+            ? 'تعذر تحميل السورة — تحقق من الاتصال بالإنترنت'
+            : 'Download failed — please check your internet connection'
+        );
+      }
+    } finally {
+      setDownloadingSurahKey(null);
+    }
+  };
+
   const handlePlayCatalogSurah = async (
     reciter: ReciterItem,
     surah: SurahItem,
     riwayah: MobileRiwayah
   ) => {
     if (!reciterSupportsRiwayah(reciter, riwayah)) return;
-    const audioUrl = buildMobileSurahAudioUrl(reciter, riwayah, surah.number);
-    if (!audioUrl) return;
+    const remoteAudioUrl = buildMobileSurahAudioUrl(
+      reciter,
+      riwayah,
+      surah.number
+    );
+    if (!remoteAudioUrl) return;
 
     const target = resolveMobileReciterMoshaf(reciter, riwayah);
+    const offlineKey = buildMobileOfflineDownloadKey(
+      reciter.id,
+      target.riwayah,
+      surah.number
+    );
+    const offlineEntry = downloadedMapByKey.get(offlineKey);
+    const audioUrl = offlineEntry ? offlineEntry.localUri : remoteAudioUrl;
     const trackKey = `${target.reciterId}-${target.moshafId}-${surah.number}`;
 
     if (playingRecentKey === trackKey) {
@@ -462,21 +612,42 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
 
   return (
     <View style={styles.screen}>
+      {homeToast && (
+        <View style={styles.homeFloatingToast}>
+          <Text style={styles.homeFloatingToastText}>{homeToast}</Text>
+        </View>
+      )}
+
       {activeTab === 'profile' ? (
-        <ProfileScreen
-          lang={lang}
-          onToggleLang={onToggleLang}
-          user={user}
-          onLogout={onLogout}
-          onBackToHome={() => setActiveTab('home')}
-          onOpenPlaylist={handleOpenPlaylist}
-          avatarUri={avatarUri}
-          onAvatarChange={setAvatarUri}
-          favoriteReciterId={favoriteReciterId}
-          onFavoriteReciterChange={setFavoriteReciterId}
-          initialOpenGeneralSettings={openSettingsOnProfileMount}
-          onConsumedInitialSettings={() => setOpenSettingsOnProfileMount(false)}
-        />
+        isProfileOfflineOpen ? (
+          <OfflineScreen
+            lang={lang}
+            user={user}
+            userPlan={userPlan}
+            onUpgradeToPro={() => void handleUpgradeToPro()}
+            onBack={() => setIsProfileOfflineOpen(false)}
+            onDownloadsChanged={setOfflineDownloads}
+          />
+        ) : (
+          <ProfileScreen
+            lang={lang}
+            onToggleLang={onToggleLang}
+            user={user}
+            onLogout={onLogout}
+            onBackToHome={() => setActiveTab('home')}
+            onOpenPlaylist={handleOpenPlaylist}
+            onOpenOfflineMode={() => setIsProfileOfflineOpen(true)}
+            offlineDownloadsCount={offlineDownloads.length}
+            userPlan={userPlan}
+            onToggleProPlan={() => void handleToggleProPlanFromProfile()}
+            avatarUri={avatarUri}
+            onAvatarChange={setAvatarUri}
+            favoriteReciterId={favoriteReciterId}
+            onFavoriteReciterChange={setFavoriteReciterId}
+            initialOpenGeneralSettings={openSettingsOnProfileMount}
+            onConsumedInitialSettings={() => setOpenSettingsOnProfileMount(false)}
+          />
+        )
       ) : activeTab === 'community' ? (
         <CommunityScreen
           lang={lang}
@@ -678,6 +849,13 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 const rowKey = `${target.reciterId}-${target.moshafId}-${surah.number}`;
                 const isThisPlaying =
                   playingRecentKey === rowKey && homePlayerStatus.playing;
+                const dlKey = buildMobileOfflineDownloadKey(
+                  activePageReciter.id,
+                  target.riwayah,
+                  surah.number
+                );
+                const isDownloaded = downloadedMapByKey.has(dlKey);
+                const isThisDownloading = downloadingSurahKey === dlKey;
 
                 return (
                   <TouchableOpacity
@@ -748,6 +926,29 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                           {surah.nameAr}
                         </Text>
                       )}
+                      <TouchableOpacity
+                        style={[
+                          styles.surahOfflineDownloadBtn,
+                          isDownloaded && styles.surahOfflineDownloadBtnSaved,
+                        ]}
+                        onPress={() =>
+                          void handleQuickDownloadCatalogSurah(
+                            activePageReciter,
+                            surah,
+                            reciterPageRiwayah
+                          )
+                        }
+                        disabled={isThisDownloading}
+                        activeOpacity={0.8}
+                      >
+                        {isThisDownloading ? (
+                          <ActivityIndicator size="small" color="#F0CE63" />
+                        ) : isDownloaded ? (
+                          <DownloadedCheckIcon size={16} color="#2DD4BF" />
+                        ) : (
+                          <DownloadIcon size={15} color="#D4AF37" />
+                        )}
+                      </TouchableOpacity>
                       <View
                         style={[
                           styles.surahPlayCircle,
@@ -1267,7 +1468,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                     { fontFamily: FONTS.tajawal },
                   ]}
                 >
-                  {user.displayName || (lang === 'ar' ? 'زياد القارئ' : 'Ziad Al-Qari')}
+                  {user.displayName}
                 </Text>
               </View>
             </TouchableOpacity>
@@ -1306,6 +1507,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                       style={[styles.menuItem, isRtl && styles.menuItemRtl]}
                       onPress={() => {
                         setIsMenuOpen(false);
+                        setIsProfileOfflineOpen(false);
                         setActiveTab('profile');
                       }}
                       activeOpacity={0.75}
@@ -1984,6 +2186,15 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                       const isPopupPlaying =
                         playingRecentKey === popupTrackKey &&
                         homePlayerStatus.playing;
+                      const popupDlKey = buildMobileOfflineDownloadKey(
+                        favoriteReciter.id,
+                        target.riwayah,
+                        selectedPopupSurah.number
+                      );
+                      const isPopupDownloaded =
+                        downloadedMapByKey.has(popupDlKey);
+                      const isPopupDownloading =
+                        downloadingSurahKey === popupDlKey;
 
                       return (
                         <TouchableOpacity
@@ -2054,6 +2265,33 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                                 {selectedPopupSurah.nameAr}
                               </Text>
                             )}
+                            <TouchableOpacity
+                              style={[
+                                styles.surahOfflineDownloadBtn,
+                                isPopupDownloaded &&
+                                  styles.surahOfflineDownloadBtnSaved,
+                              ]}
+                              onPress={() =>
+                                void handleQuickDownloadCatalogSurah(
+                                  favoriteReciter,
+                                  selectedPopupSurah,
+                                  popupRiwayah
+                                )
+                              }
+                              disabled={isPopupDownloading}
+                              activeOpacity={0.8}
+                            >
+                              {isPopupDownloading ? (
+                                <ActivityIndicator
+                                  size="small"
+                                  color="#F0CE63"
+                                />
+                              ) : isPopupDownloaded ? (
+                                <DownloadedCheckIcon size={16} color="#2DD4BF" />
+                              ) : (
+                                <DownloadIcon size={15} color="#D4AF37" />
+                              )}
+                            </TouchableOpacity>
                             <View
                               style={[
                                 styles.surahPlayCircle,
@@ -2152,12 +2390,87 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         </TouchableOpacity>
       </Modal>
 
+      {/* ================= PRO UPGRADE MODAL WHEN 3-SURAH FREE LIMIT IS REACHED ================= */}
+      <Modal
+        visible={isHomeUpgradeOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setIsHomeUpgradeOpen(false)}
+      >
+        <View style={styles.surahPopupBackdrop}>
+          <View style={styles.homeUpgradeCard}>
+            <View style={styles.homeUpgradeIconCircle}>
+              <CrownProIcon size={26} color="#F0CE63" />
+            </View>
+            <Text style={styles.homeUpgradeTitle}>
+              {lang === 'ar'
+                ? 'وصلت إلى حد التحميل المجاني (٣ سور)'
+                : '3-Surah Free Limit Reached'}
+            </Text>
+            <Text style={styles.homeUpgradeDesc}>
+              {lang === 'ar'
+                ? 'يمكنك تحميل حتى ٣ سور في الخطة المجانية. قم بالترقية إلى اشتراك Pro المدفوع لتحميل عدد غير محدود من السور للاستماع بدون إنترنت.'
+                : 'Free users can download up to 3 Surahs for offline listening. Upgrade to Pro for unlimited offline Surah downloads.'}
+            </Text>
+
+            <TouchableOpacity
+              style={[styles.homeUpgradePrimaryBtn, isRtl && styles.rtlRow]}
+              onPress={() => {
+                void handleUpgradeToPro();
+                setIsHomeUpgradeOpen(false);
+                showHomeToast(
+                  lang === 'ar'
+                    ? 'تم تفعيل اشتراك Pro — تحميل السور الآن غير محدود!'
+                    : 'Pro plan activated — unlimited offline downloads unlocked!'
+                );
+              }}
+              activeOpacity={0.85}
+            >
+              <CrownProIcon size={16} color="#061713" />
+              <Text style={styles.homeUpgradePrimaryBtnText}>
+                {lang === 'ar'
+                  ? 'الترقية إلى Pro (غير محدود)'
+                  : 'Upgrade to Pro — Unlimited'}
+              </Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={styles.homeUpgradeSecondaryBtn}
+              onPress={() => {
+                setIsHomeUpgradeOpen(false);
+                setSelectedPopupSurah(null);
+                setActivePageReciter(null);
+                setIsProfileOfflineOpen(true);
+                setActiveTab('profile');
+              }}
+              activeOpacity={0.8}
+            >
+              <Text style={styles.homeUpgradeSecondaryBtnText}>
+                {lang === 'ar'
+                  ? 'إدارة التحميلات الحالية'
+                  : 'Manage Downloaded Surahs'}
+              </Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              onPress={() => setIsHomeUpgradeOpen(false)}
+              style={{ paddingVertical: 6 }}
+            >
+              <Text style={styles.homeUpgradeCancelText}>
+                {lang === 'ar' ? 'إغلاق' : 'Close'}
+              </Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+
       {/* Bottom: Clean Bottom Navigation Bar with 4 Minimalist Icons Evenly Spaced */}
       <View style={styles.bottomNav}>
         {/* 1. Home (Highlighted in glowing gold #D4AF37) */}
         <TouchableOpacity
           style={styles.navItem}
           onPress={() => {
+            setIsProfileOfflineOpen(false);
             setActivePageReciter(null);
             setActiveTab('home');
           }}
@@ -2186,6 +2499,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         <TouchableOpacity
           style={styles.navItem}
           onPress={() => {
+            setIsProfileOfflineOpen(false);
             setSelectedPlaylistId('');
             setActiveTab('playlist');
           }}
@@ -2213,7 +2527,10 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         {/* 3. Community (Muted sage green #6B8E7C) */}
         <TouchableOpacity
           style={styles.navItem}
-          onPress={() => setActiveTab('community')}
+          onPress={() => {
+            setIsProfileOfflineOpen(false);
+            setActiveTab('community');
+          }}
           activeOpacity={0.8}
         >
           <View style={styles.navIconBox}>
@@ -2238,7 +2555,10 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         {/* 4. Profile (Muted sage green #6B8E7C) */}
         <TouchableOpacity
           style={styles.navItem}
-          onPress={() => setActiveTab('profile')}
+          onPress={() => {
+            setIsProfileOfflineOpen(false);
+            setActiveTab('profile');
+          }}
           activeOpacity={0.8}
         >
           <View style={styles.navIconBox}>
@@ -2959,6 +3279,104 @@ const styles = StyleSheet.create({
   },
   surahPlayCircleActive: {
     backgroundColor: '#D4AF37',
+  },
+  surahOfflineDownloadBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: '#071914',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  surahOfflineDownloadBtnSaved: {
+    backgroundColor: 'rgba(45, 212, 191, 0.14)',
+  },
+  homeFloatingToast: {
+    position: 'absolute',
+    top: Platform.OS === 'ios' ? 50 : 24,
+    alignSelf: 'center',
+    backgroundColor: '#D4AF37',
+    paddingHorizontal: 18,
+    paddingVertical: 9,
+    borderRadius: 22,
+    zIndex: 9999,
+    elevation: 10,
+  },
+  homeFloatingToastText: {
+    fontFamily: FONTS.tajawal,
+    fontSize: 12.5,
+    fontWeight: '800',
+    color: '#0A221C',
+    textAlign: 'center',
+  },
+  homeUpgradeCard: {
+    width: '100%',
+    maxWidth: 390,
+    backgroundColor: '#123A2F',
+    borderRadius: 24,
+    padding: 22,
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.1)',
+    gap: 10,
+  },
+  homeUpgradeIconCircle: {
+    width: 54,
+    height: 54,
+    borderRadius: 27,
+    backgroundColor: 'rgba(212, 175, 55, 0.16)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  homeUpgradeTitle: {
+    fontFamily: FONTS.tajawal,
+    fontSize: 18.5,
+    fontWeight: '800',
+    color: '#FFFFFF',
+    textAlign: 'center',
+  },
+  homeUpgradeDesc: {
+    fontFamily: FONTS.tajawal,
+    fontSize: 13,
+    color: '#B8CCC3',
+    textAlign: 'center',
+    lineHeight: 20,
+    marginBottom: 4,
+  },
+  homeUpgradePrimaryBtn: {
+    width: '100%',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 7,
+    backgroundColor: '#D4AF37',
+    paddingVertical: 12,
+    borderRadius: 14,
+  },
+  homeUpgradePrimaryBtnText: {
+    fontFamily: FONTS.tajawal,
+    fontSize: 13.5,
+    fontWeight: '800',
+    color: '#061713',
+  },
+  homeUpgradeSecondaryBtn: {
+    width: '100%',
+    backgroundColor: '#0A221C',
+    paddingVertical: 11,
+    borderRadius: 14,
+    alignItems: 'center',
+  },
+  homeUpgradeSecondaryBtnText: {
+    fontFamily: FONTS.tajawal,
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#D4AF37',
+  },
+  homeUpgradeCancelText: {
+    fontFamily: FONTS.tajawal,
+    fontSize: 12.5,
+    fontWeight: '600',
+    color: '#8A9E96',
   },
   unavailableRiwayahBox: {
     flex: 1,

@@ -29,9 +29,12 @@ export default function Page() {
           id: String(oauthResult.user.id),
           displayName: oauthResult.user.username,
           maskedEmail: maskEmailAddress(oauthResult.user.email),
-          plan: 'premium',
-          favoriteQari: 'Mahmoud Khalil Al-Husary',
-          visibility: 'public',
+          plan:
+            oauthResult.user.is_pro ||
+            oauthResult.user.plan === 'pro' ||
+            oauthResult.user.plan === 'premium'
+              ? 'premium'
+              : 'free',
         });
         setAuthInitialError(null);
         setView('landing');
@@ -50,9 +53,12 @@ export default function Page() {
         id: String(restoredUser.id),
         displayName: restoredUser.username,
         maskedEmail: maskEmailAddress(restoredUser.email),
-        plan: 'premium',
-        favoriteQari: 'Mahmoud Khalil Al-Husary',
-        visibility: 'public',
+        plan:
+          restoredUser.is_pro ||
+          restoredUser.plan === 'pro' ||
+          restoredUser.plan === 'premium'
+            ? 'premium'
+            : 'free',
       });
     })();
     return () => {
