@@ -1468,7 +1468,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                     { fontFamily: FONTS.tajawal },
                   ]}
                 >
-                  {user.displayName || (lang === 'ar' ? 'زياد القارئ' : 'Ziad Al-Qari')}
+                  {user.displayName}
                 </Text>
               </View>
             </TouchableOpacity>

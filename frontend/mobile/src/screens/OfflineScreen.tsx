@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   View,
   Text,
@@ -8,6 +8,7 @@ import {
   ScrollView,
   Modal,
   ActivityIndicator,
+  Animated,
   Platform,
 } from 'react-native';
 import {
@@ -101,6 +102,8 @@ export const OfflineScreen: React.FC<OfflineScreenProps> = ({
   const [isCheckingConnection, setIsCheckingConnection] =
     useState<boolean>(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const toastOpacity = useRef(new Animated.Value(0)).current;
+  const toastAnimRef = useRef<Animated.CompositeAnimation | null>(null);
 
   // Local Offline Audio Player (plays local `file://` URIs without internet)
   const offlinePlayer = useAudioPlayer(null);
@@ -146,6 +149,7 @@ export const OfflineScreen: React.FC<OfflineScreenProps> = ({
       });
     return () => {
       cancelled = true;
+      toastAnimRef.current?.stop();
       try {
         offlinePlayer.pause();
       } catch {
@@ -166,10 +170,29 @@ export const OfflineScreen: React.FC<OfflineScreenProps> = ({
   }, [playerStatus.didJustFinish]);
 
   const showToast = (msg: string) => {
+    toastAnimRef.current?.stop();
     setToastMessage(msg);
-    setTimeout(() => {
-      setToastMessage((prev) => (prev === msg ? null : prev));
-    }, 3200);
+    toastOpacity.setValue(0);
+
+    const sequence = Animated.sequence([
+      Animated.timing(toastOpacity, {
+        toValue: 1,
+        duration: 200,
+        useNativeDriver: true,
+      }),
+      Animated.delay(2200),
+      Animated.timing(toastOpacity, {
+        toValue: 0,
+        duration: 550,
+        useNativeDriver: true,
+      }),
+    ]);
+    toastAnimRef.current = sequence;
+    sequence.start(({ finished }) => {
+      if (finished) {
+        setToastMessage((prev) => (prev === msg ? null : prev));
+      }
+    });
   };
 
   const activePlayingItem = useMemo(
@@ -502,12 +525,6 @@ export const OfflineScreen: React.FC<OfflineScreenProps> = ({
         </View>
       )}
 
-      {toastMessage && (
-        <View style={styles.toastBanner}>
-          <Text style={styles.toastBannerText}>{toastMessage}</Text>
-        </View>
-      )}
-
       {/* Plan & Quota Summary Strip */}
       <View style={styles.quotaSection}>
         <View style={[styles.quotaTopRow, isRtl && styles.rtlRow]}>
@@ -787,6 +804,20 @@ export const OfflineScreen: React.FC<OfflineScreenProps> = ({
             </View>
           </View>
         </View>
+      )}
+
+      {/* Bottom Floating Toast That Fades Away Smoothly */}
+      {toastMessage && (
+        <Animated.View
+          pointerEvents="none"
+          style={[
+            styles.toastBanner,
+            activePlayingItem && styles.toastBannerAboveMiniPlayer,
+            { opacity: toastOpacity },
+          ]}
+        >
+          <Text style={styles.toastBannerText}>{toastMessage}</Text>
+        </Animated.View>
       )}
 
       {/* ================= ADD / DOWNLOAD SURAH MODAL ================= */}
@@ -1306,12 +1337,23 @@ const styles = StyleSheet.create({
   },
 
   toastBanner: {
-    marginHorizontal: 20,
-    marginTop: 10,
-    paddingVertical: 9,
-    paddingHorizontal: 14,
-    borderRadius: 12,
+    position: 'absolute',
+    left: 20,
+    right: 20,
+    bottom: Platform.OS === 'ios' ? 28 : 22,
+    paddingVertical: 11,
+    paddingHorizontal: 16,
+    borderRadius: 14,
     backgroundColor: '#17483A',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.35,
+    shadowRadius: 12,
+    elevation: 8,
+    zIndex: 40,
+  },
+  toastBannerAboveMiniPlayer: {
+    bottom: Platform.OS === 'ios' ? 84 : 76,
   },
   toastBannerText: {
     fontFamily: FONTS.tajawal,

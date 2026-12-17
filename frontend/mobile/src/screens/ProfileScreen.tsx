@@ -210,12 +210,8 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
   }, [externalAvatarUri, user.id]);
 
   // Personal Info Form State
-  const [displayName, setDisplayName] = useState(
-    user.displayName || (lang === 'ar' ? 'زياد القارئ' : 'Ziad Al-Qari')
-  );
-  const [userEmail] = useState(
-    user.maskedEmail || 'ziad@quranroom.app'
-  );
+  const [displayName, setDisplayName] = useState(user.displayName);
+  const [userEmail] = useState(user.maskedEmail);
   const [wirdGoal, setWirdGoal] = useState<'half' | 'full' | 'double'>('full');
   const [saveBannerVisible, setSaveBannerVisible] = useState(false);
 

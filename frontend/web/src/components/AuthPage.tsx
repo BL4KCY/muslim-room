@@ -55,9 +55,12 @@ export const AuthPage: React.FC<AuthPageProps> = ({
       id: String(currentUser.id),
       displayName: currentUser.username,
       maskedEmail: maskEmailAddress(currentUser.email),
-      plan: 'premium',
-      favoriteQari: 'Mahmoud Khalil Al-Husary',
-      visibility: 'public',
+      plan:
+        currentUser.is_pro ||
+        currentUser.plan === 'pro' ||
+        currentUser.plan === 'premium'
+          ? 'premium'
+          : 'free',
     });
   };
 

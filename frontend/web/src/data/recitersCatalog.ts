@@ -321,8 +321,6 @@ export interface MostListenedSurahItem {
   surahNumber: number;
   reciterId: string;
   riwayah: RiwayahType;
-  listensLabelEn: string;
-  listensLabelAr: string;
 }
 
 export const MOST_LISTENED_SURAHS: MostListenedSurahItem[] = [
@@ -331,80 +329,60 @@ export const MOST_LISTENED_SURAHS: MostListenedSurahItem[] = [
     surahNumber: 19,
     reciterId: 'saud-al-shuraim',
     riwayah: 'hafs',
-    listensLabelEn: '3.6M plays',
-    listensLabelAr: '3.6 مليون استماع',
   },
   {
     id: 'ml-kahf-basit',
     surahNumber: 18,
     reciterId: 'abdulbaset-abdulsamad',
     riwayah: 'hafs',
-    listensLabelEn: '3.4M plays',
-    listensLabelAr: '3.4 مليون استماع',
   },
   {
     id: 'ml-yasin-husary',
     surahNumber: 36,
     reciterId: 'mahmoud-al-husary',
     riwayah: 'hafs',
-    listensLabelEn: '2.9M plays',
-    listensLabelAr: '2.9 مليون استماع',
   },
   {
     id: 'ml-baqarah-qazabri',
     surahNumber: 2,
     reciterId: 'omar-al-qazabri',
     riwayah: 'warsh',
-    listensLabelEn: '2.7M plays',
-    listensLabelAr: '2.7 مليون استماع',
   },
   {
     id: 'ml-rahman-minshawi',
     surahNumber: 55,
     reciterId: 'muhammad-al-minshawi',
     riwayah: 'hafs',
-    listensLabelEn: '2.5M plays',
-    listensLabelAr: '2.5 مليون استماع',
   },
   {
     id: 'ml-mulk-maher',
     surahNumber: 67,
     reciterId: 'maher-al-muaiqly',
     riwayah: 'hafs',
-    listensLabelEn: '2.2M plays',
-    listensLabelAr: '2.2 مليون استماع',
   },
   {
     id: 'ml-yusuf-kouchi',
     surahNumber: 12,
     reciterId: 'laayoune-el-kouchi',
     riwayah: 'warsh',
-    listensLabelEn: '1.9M plays',
-    listensLabelAr: '1.9 مليون استماع',
   },
   {
     id: 'ml-waqiah-dosari',
     surahNumber: 56,
     reciterId: 'yasser-al-dosari',
     riwayah: 'hafs',
-    listensLabelEn: '1.8M plays',
-    listensLabelAr: '1.8 مليون استماع',
   },
   {
     id: 'ml-maryam-ghamdi',
     surahNumber: 19,
     reciterId: 'saad-al-ghamdi',
     riwayah: 'hafs',
-    listensLabelEn: '1.6M plays',
-    listensLabelAr: '1.6 مليون استماع',
   },
   {
     id: 'ml-taha-jazaery',
     surahNumber: 20,
     reciterId: 'yassin-al-jazaery',
     riwayah: 'warsh',
-    listensLabelEn: '1.4M plays',
-    listensLabelAr: '1.4 مليون استماع',
   },
 ];
 
@@ -416,23 +394,6 @@ export function buildSurahAudioUrl(
   const padded = String(surahNumber).padStart(3, '0');
   const base = riwayah === 'warsh' ? reciter.warshAudioBase : reciter.hafsAudioBase;
   return `${base}/${padded}.mp3`;
-}
-
-export function formatSurahDuration(surah: WebSurahItem): string {
-  // Approximate recitation duration based on verse count & surah length
-  const estimatedSeconds =
-    surah.number === 1
-      ? 68
-      : surah.number === 2
-        ? 8070
-        : Math.max(42, Math.round(surah.ayahsCount * 16.5));
-  const hours = Math.floor(estimatedSeconds / 3600);
-  const minutes = Math.floor((estimatedSeconds % 3600) / 60);
-  const seconds = estimatedSeconds % 60;
-  if (hours > 0) {
-    return `${hours}:${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
-  }
-  return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
 }
 
 

@@ -80,21 +80,6 @@ async function ensureWebCsrfToken(): Promise<string | null> {
   return null;
 }
 
-export async function persistWebSessionCookie(token: string): Promise<void> {
-  const csrf = await ensureWebCsrfToken();
-  if (!csrf) return;
-  await fetch('/api/session', {
-    method: 'POST',
-    credentials: 'same-origin',
-    cache: 'no-store',
-    headers: {
-      'Content-Type': 'application/json',
-      'X-CSRF-Token': csrf,
-    },
-    body: JSON.stringify({ token }),
-  });
-}
-
 export async function restoreWebSession(): Promise<WebCurrentUser | null> {
   try {
     const res = await fetch('/api/session', {
@@ -116,8 +101,26 @@ export async function restoreWebSession(): Promise<WebCurrentUser | null> {
       return data.user;
     }
   } catch {
+    // Fall through to direct backend cookie check
+  }
+
+  try {
+    const meRes = await fetch(`${getApiBaseUrl()}/users/me`, {
+      method: 'GET',
+      credentials: 'include',
+      headers: buildRoadmapHeaders(),
+      cache: 'no-store',
+    });
+    if (meRes.ok) {
+      const currentUser = (await meRes.json().catch(() => null)) as WebCurrentUser | null;
+      if (currentUser) {
+        return currentUser;
+      }
+    }
+  } catch {
     // Fail closed on network/session restore failure
   }
+
   setInMemoryToken(null);
   return null;
 }
@@ -276,6 +279,8 @@ export interface WebCurrentUser {
   username: string;
   email: string;
   fullname?: string;
+  plan?: 'free' | 'pro' | 'premium' | string;
+  is_pro?: boolean;
 }
 
 export interface WebRegistrationResponse {
@@ -294,6 +299,7 @@ export async function registerWebAccount(payload: {
 }): Promise<WebRegistrationResponse> {
   const res = await fetch(`${getApiBaseUrl()}/auth/register`, {
     method: 'POST',
+    credentials: 'include',
     headers: buildRoadmapHeaders(),
     body: JSON.stringify(payload),
   });
@@ -318,6 +324,7 @@ export async function verifyEmailCodeWeb(userId: number, code: string): Promise<
     `${getApiBaseUrl()}/users/${encodeURIComponent(String(userId))}/verify`,
     {
       method: 'POST',
+      credentials: 'include',
       headers: buildRoadmapHeaders(),
       body: JSON.stringify({ code }),
     }
@@ -342,6 +349,7 @@ export async function loginWithPasswordWeb(
 
   const tokenRes = await fetch(`${apiBaseUrl}/auth/token`, {
     method: 'POST',
+    credentials: 'include',
     headers: {
       ...buildRoadmapHeaders(),
       'Content-Type': 'application/x-www-form-urlencoded',
@@ -360,6 +368,7 @@ export async function loginWithPasswordWeb(
 
   const meRes = await fetch(`${apiBaseUrl}/users/me`, {
     method: 'GET',
+    credentials: 'include',
     headers: buildRoadmapHeaders(),
   });
   const currentUser = await meRes.json().catch(() => null);
@@ -373,24 +382,33 @@ export async function loginWithPasswordWeb(
       )
     );
   }
-  await persistWebSessionCookie(tokenData.access_token).catch(() => {
-    // In-memory session remains active even if cookie persistence fails
-  });
   return currentUser as WebCurrentUser;
 }
 
 /**
- * Returns the Web Google OAuth initiation path (`/api/v1/auth/google`),
- * which proxies directly to FastAPI's existing `GET /api/v1/auth/google` and
- * `GET /api/v1/auth/google/callback` endpoints.
+ * Returns FastAPI's Google OAuth initiation URL (`GET /api/v1/auth/google` in `/app`)
+ * directly so OAuth state, callback, and `mr_access`/`mr_refresh` cookies are handled by `/app`.
  */
 export function getWebGoogleAuthStartUrl(): string {
+  const rawBaseUrl = (process.env.NEXT_PUBLIC_API_URL || '').replace(/\/+$/, '');
+  if (rawBaseUrl) {
+    const apiBase = rawBaseUrl.endsWith('/api/v1')
+      ? rawBaseUrl
+      : `${rawBaseUrl}/api/v1`;
+    return `${apiBase}/auth/google`;
+  }
+
+  if (typeof window !== 'undefined') {
+    if (window.location.port === '3000' || window.location.port === '5173') {
+      return `${window.location.protocol}//${window.location.hostname}:8000/api/v1/auth/google`;
+    }
+  }
+
   return '/api/v1/auth/google';
 }
 
 /**
- * Validates an access token returned from Google OAuth against `GET /users/me`
- * and persists the HttpOnly session cookie.
+ * Validates an access token against `GET /users/me`.
  */
 export async function loginWithTokenWeb(
   accessToken: string
@@ -403,6 +421,7 @@ export async function loginWithTokenWeb(
   setInMemoryToken(cleanToken);
   const meRes = await fetch(`${getApiBaseUrl()}/users/me`, {
     method: 'GET',
+    credentials: 'include',
     headers: buildRoadmapHeaders(),
   });
   const currentUser = await meRes.json().catch(() => null);
@@ -416,9 +435,6 @@ export async function loginWithTokenWeb(
       )
     );
   }
-  await persistWebSessionCookie(cleanToken).catch(() => {
-    // In-memory session remains active even if cookie persistence fails
-  });
   return currentUser as WebCurrentUser;
 }
 
@@ -527,11 +543,27 @@ async function webPlaylistRequest<T>(
   if (body === undefined) {
     delete headers['Content-Type'];
   }
-  const res = await fetch(`${getApiBaseUrl()}${path}`, {
+  let res = await fetch(`${getApiBaseUrl()}${path}`, {
     method,
+    credentials: 'include',
     headers,
     body: body === undefined ? undefined : JSON.stringify(body),
   });
+  if (res.status === 401) {
+    const refreshed = await restoreWebSession();
+    if (refreshed && getInMemoryToken()) {
+      const retryHeaders = buildRoadmapHeaders();
+      if (body === undefined) {
+        delete retryHeaders['Content-Type'];
+      }
+      res = await fetch(`${getApiBaseUrl()}${path}`, {
+        method,
+        credentials: 'include',
+        headers: retryHeaders,
+        body: body === undefined ? undefined : JSON.stringify(body),
+      });
+    }
+  }
   if (res.status === 204) {
     return undefined as T;
   }
