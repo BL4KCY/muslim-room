@@ -6,11 +6,43 @@ import { AuthPage } from '../components/AuthPage';
 import { UserProfile } from '../types/quran';
 import { Language } from '../i18n/translations';
 import {
+  WebCurrentUser,
   completeWebGoogleCallbackFromUrl,
+  isWebUserPremium,
+  loadWebCustomAvatar,
+  loadWebCustomDisplayName,
+  loadWebDownloadCount,
   logoutWebSession,
   maskEmailAddress,
   restoreWebSession,
 } from '../services/api';
+
+function buildHydratedWebProfile(apiUser: WebCurrentUser): UserProfile {
+  const uid = String(apiUser.id);
+  const customName = loadWebCustomDisplayName(uid);
+  const customAvatar = loadWebCustomAvatar(uid);
+  const backendAvatar =
+    typeof apiUser.picture_url === 'string' &&
+    apiUser.picture_url.startsWith('https://')
+      ? apiUser.picture_url
+      : null;
+  const backendPro = Boolean(
+    apiUser.is_pro || apiUser.plan === 'pro' || apiUser.plan === 'premium'
+  );
+  const premiumActive = isWebUserPremium(uid, backendPro);
+  const dlCount = loadWebDownloadCount(uid, apiUser.download_count);
+
+  return {
+    id: uid,
+    displayName: customName || apiUser.username,
+    accountUsername: apiUser.username,
+    maskedEmail: maskEmailAddress(apiUser.email),
+    avatarUrl: customAvatar || backendAvatar,
+    isPro: backendPro || premiumActive,
+    plan: premiumActive ? 'premium' : 'free',
+    downloadCount: dlCount,
+  };
+}
 
 export default function Page() {
   const [lang, setLang] = useState<Language>('en');
@@ -25,17 +57,7 @@ export default function Page() {
       const oauthResult = await completeWebGoogleCallbackFromUrl();
       if (cancelled) return;
       if (oauthResult.user) {
-        setUser({
-          id: String(oauthResult.user.id),
-          displayName: oauthResult.user.username,
-          maskedEmail: maskEmailAddress(oauthResult.user.email),
-          plan:
-            oauthResult.user.is_pro ||
-            oauthResult.user.plan === 'pro' ||
-            oauthResult.user.plan === 'premium'
-              ? 'premium'
-              : 'free',
-        });
+        setUser(buildHydratedWebProfile(oauthResult.user));
         setAuthInitialError(null);
         setView('landing');
         return;
@@ -49,17 +71,7 @@ export default function Page() {
 
       const restoredUser = await restoreWebSession();
       if (cancelled || !restoredUser) return;
-      setUser({
-        id: String(restoredUser.id),
-        displayName: restoredUser.username,
-        maskedEmail: maskEmailAddress(restoredUser.email),
-        plan:
-          restoredUser.is_pro ||
-          restoredUser.plan === 'pro' ||
-          restoredUser.plan === 'premium'
-            ? 'premium'
-            : 'free',
-      });
+      setUser(buildHydratedWebProfile(restoredUser));
     })();
     return () => {
       cancelled = true;
@@ -95,6 +107,9 @@ export default function Page() {
       lang={lang}
       onToggleLang={toggleLanguage}
       user={user}
+      onUpdateUser={(patch) =>
+        setUser((prev) => (prev ? { ...prev, ...patch } : prev))
+      }
       onLogout={async () => {
         await logoutWebSession();
         setUser(null);

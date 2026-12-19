@@ -4,6 +4,10 @@ import React, { useState } from 'react';
 import {
   VERIFICATION_CODE_LENGTH,
   getWebGoogleAuthStartUrl,
+  isWebUserPremium,
+  loadWebCustomAvatar,
+  loadWebCustomDisplayName,
+  loadWebDownloadCount,
   loginWithPasswordWeb,
   maskEmailAddress,
   registerWebAccount,
@@ -51,16 +55,31 @@ export const AuthPage: React.FC<AuthPageProps> = ({
 
   const completeBackendLogin = async (identifier: string, pwd: string) => {
     const currentUser = await loginWithPasswordWeb(identifier, pwd);
-    onAuthenticated({
-      id: String(currentUser.id),
-      displayName: currentUser.username,
-      maskedEmail: maskEmailAddress(currentUser.email),
-      plan:
-        currentUser.is_pro ||
+    const uid = String(currentUser.id);
+    const customName = loadWebCustomDisplayName(uid);
+    const customAvatar = loadWebCustomAvatar(uid);
+    const backendAvatar =
+      typeof currentUser.picture_url === 'string' &&
+      currentUser.picture_url.startsWith('https://')
+        ? currentUser.picture_url
+        : null;
+    const backendPro = Boolean(
+      currentUser.is_pro ||
         currentUser.plan === 'pro' ||
         currentUser.plan === 'premium'
-          ? 'premium'
-          : 'free',
+    );
+    const premiumActive = isWebUserPremium(uid, backendPro);
+    const dlCount = loadWebDownloadCount(uid, currentUser.download_count);
+
+    onAuthenticated({
+      id: uid,
+      displayName: customName || currentUser.username,
+      accountUsername: currentUser.username,
+      maskedEmail: maskEmailAddress(currentUser.email),
+      avatarUrl: customAvatar || backendAvatar,
+      isPro: backendPro || premiumActive,
+      plan: premiumActive ? 'premium' : 'free',
+      downloadCount: dlCount,
     });
   };
 

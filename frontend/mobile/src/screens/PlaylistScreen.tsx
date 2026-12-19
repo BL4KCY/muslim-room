@@ -42,11 +42,14 @@ import {
   CommunityIcon,
   BookmarkRibbonIcon,
   DragHandleIcon,
+  DownloadIcon,
+  DownloadedCheckIcon,
 } from '../components/HomeIcons';
 import {
   ALL_QURAN_SURAHS,
   FAMOUS_RECITERS,
   MobileRiwayah,
+  buildMobileSurahAudioUrl,
   detectMobileTrackRiwayah,
   findReciterByMp3Id,
   findSurahByNumber,
@@ -57,14 +60,20 @@ import {
   ApiInviteOut,
   ApiPlaylistDetail,
   ApiTrackOut,
+  FREE_OFFLINE_SURAH_LIMIT,
   MobileApiError,
+  MobileOfflineDownload,
+  OfflineDownloadLimitError,
   PlaylistEditLicense,
   PlaylistRealtimeClient,
   PlaylistVisibility,
   addPlaylistTrackMobile,
+  buildMobileOfflineDownloadKey,
   createPlaylistMobile,
   deletePlaylistMobile,
+  downloadMobileSurahOffline,
   getPlaylistMobile,
+  isMobileUserPremium,
   joinPlaylistMobile,
   leavePlaylistMobile,
   listPlaylistDetailsMobile,
@@ -130,6 +139,8 @@ interface DraggableTrackRowProps {
   isRtl: boolean;
   lang: MobileLanguage;
   isPlaying: boolean;
+  isDownloaded: boolean;
+  isDownloading: boolean;
   draggingIndex: number | null;
   hoverIndex: number | null;
   rowStepHeight: number;
@@ -138,6 +149,7 @@ interface DraggableTrackRowProps {
   onDragHover: (targetIndex: number) => void;
   onDragRelease: (fromIndex: number, toIndex: number) => void;
   onPlayPress: () => void;
+  onDownloadPress: () => void;
   onDeletePress: () => void;
 }
 
@@ -150,6 +162,8 @@ const DraggableTrackRow: React.FC<DraggableTrackRowProps> = ({
   isRtl,
   lang,
   isPlaying,
+  isDownloaded,
+  isDownloading,
   draggingIndex,
   hoverIndex,
   rowStepHeight,
@@ -158,6 +172,7 @@ const DraggableTrackRow: React.FC<DraggableTrackRowProps> = ({
   onDragHover,
   onDragRelease,
   onPlayPress,
+  onDownloadPress,
   onDeletePress,
 }) => {
   const dragY = useRef(new Animated.Value(0)).current;
@@ -340,6 +355,24 @@ const DraggableTrackRow: React.FC<DraggableTrackRowProps> = ({
       </TouchableOpacity>
 
       <View style={[styles.trackActionsRow, isRtl && styles.rtlRow]}>
+        <TouchableOpacity
+          style={[
+            styles.trackDownloadBtn,
+            isDownloaded && styles.trackDownloadBtnSaved,
+          ]}
+          onPress={onDownloadPress}
+          disabled={draggingIndex !== null || isDownloading}
+          activeOpacity={0.8}
+        >
+          {isDownloading ? (
+            <ActivityIndicator size="small" color="#D4AF37" />
+          ) : isDownloaded ? (
+            <DownloadedCheckIcon size={14} color="#2DD4BF" />
+          ) : (
+            <DownloadIcon size={14} color="#D4AF37" />
+          )}
+        </TouchableOpacity>
+
         <TouchableOpacity
           style={[
             styles.trackPlayBtn,
@@ -686,12 +719,22 @@ interface PlaylistScreenProps {
   user: MobileUser;
   onBackToHome: () => void;
   initialSelectedPlaylistId?: string;
+  isPremiumUser?: boolean;
+  offlineDownloads?: MobileOfflineDownload[];
+  backendDownloadCount?: number;
+  onDownloadsChanged?: (items: MobileOfflineDownload[]) => void;
+  onRequestPremiumActivation?: () => void;
 }
 
 export const PlaylistScreen: React.FC<PlaylistScreenProps> = ({
   lang,
   user,
   initialSelectedPlaylistId,
+  isPremiumUser = false,
+  offlineDownloads = [],
+  backendDownloadCount = 0,
+  onDownloadsChanged,
+  onRequestPremiumActivation,
 }) => {
   const isRtl = lang === 'ar';
   const currentUserId = Number(user.id);
@@ -705,6 +748,16 @@ export const PlaylistScreen: React.FC<PlaylistScreenProps> = ({
   // Search & Filter state
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedFilter, setSelectedFilter] = useState<FilterTab>('all');
+  const [downloadingTrackKey, setDownloadingTrackKey] = useState<string | null>(
+    null
+  );
+
+  const resolvePlaylistTrackDownloadKey = useCallback((track: ApiTrackOut): string => {
+    const reciter = findReciterByMp3Id(track.reciter_id);
+    const riwayah = detectMobileTrackRiwayah(track.reciter_id, track.moshaf_id);
+    const catalogId = reciter ? reciter.id : `rec${track.reciter_id}`;
+    return buildMobileOfflineDownloadKey(catalogId, riwayah, track.surah_number);
+  }, []);
 
   // Active opened playlist detail sheet
   const [activePlaylist, setActivePlaylist] = useState<ApiPlaylistDetail | null>(null);
@@ -1106,6 +1159,92 @@ export const PlaylistScreen: React.FC<PlaylistScreenProps> = ({
       return;
     }
     startTrackPlayback(track, activePlaylist.id, activePlaylist.tracks);
+  };
+
+  const handleDownloadPlaylistTrack = async (track: ApiTrackOut) => {
+    const dlKey = resolvePlaylistTrackDownloadKey(track);
+    if (offlineDownloads.some((d) => d.key === dlKey)) {
+      showToast(
+        lang === 'ar'
+          ? 'هذه السورة محمّلة مسبقاً — تجدها في حسابي ← التحميلات'
+          : 'Already downloaded — find it in Profile → Offline Downloads'
+      );
+      return;
+    }
+    if (downloadingTrackKey) return;
+
+    const verifiedPremium =
+      isPremiumUser || (await isMobileUserPremium(user.id, user.isPro));
+    const effectiveUsed = Math.max(
+      offlineDownloads.length,
+      backendDownloadCount
+    );
+    if (!verifiedPremium && effectiveUsed >= FREE_OFFLINE_SURAH_LIMIT) {
+      setActivePlaylist(null);
+      onRequestPremiumActivation?.();
+      return;
+    }
+
+    const reciter = findReciterByMp3Id(track.reciter_id);
+    const riwayah = detectMobileTrackRiwayah(track.reciter_id, track.moshaf_id);
+    const surah = findSurahByNumber(track.surah_number);
+    const remoteAudioUrl =
+      (reciter
+        ? buildMobileSurahAudioUrl(reciter, riwayah, track.surah_number)
+        : null) || track.audio_url;
+
+    if (!remoteAudioUrl) {
+      showToast(
+        lang === 'ar'
+          ? 'رابط تحميل التلاوة غير متوفر'
+          : 'Download link unavailable for this recitation.'
+      );
+      return;
+    }
+
+    setDownloadingTrackKey(dlKey);
+    try {
+      const target = reciter
+        ? resolveMobileReciterMoshaf(reciter, riwayah)
+        : {
+            reciterId: track.reciter_id,
+            moshafId: track.moshaf_id,
+            riwayah,
+          };
+      const result = await downloadMobileSurahOffline({
+        userId: user.id,
+        isPro: verifiedPremium,
+        surahNumber: track.surah_number,
+        surahNameEn: surah ? surah.nameEn : track.title,
+        surahNameAr: surah ? surah.nameAr : track.title,
+        reciterCatalogId: reciter ? reciter.id : `rec${track.reciter_id}`,
+        reciterMp3Id: target.reciterId,
+        moshafId: target.moshafId,
+        reciterNameEn: reciter ? reciter.nameEn : track.reciter_name,
+        reciterNameAr: reciter ? reciter.nameAr : track.reciter_name,
+        riwayah: target.riwayah,
+        remoteAudioUrl,
+      });
+      onDownloadsChanged?.(result.allDownloads);
+      showToast(
+        lang === 'ar'
+          ? `تم تحميل ${surah ? `سورة ${surah.nameAr}` : track.title} للاستماع بدون إنترنت`
+          : `Downloaded ${surah ? `Surah ${surah.nameEn}` : track.title} for offline listening`
+      );
+    } catch (err) {
+      if (err instanceof OfflineDownloadLimitError) {
+        setActivePlaylist(null);
+        onRequestPremiumActivation?.();
+      } else {
+        showToast(
+          lang === 'ar'
+            ? 'تعذر تحميل التلاوة — تحقق من الاتصال بالإنترنت'
+            : 'Download failed — please check your internet connection'
+        );
+      }
+    } finally {
+      setDownloadingTrackKey(null);
+    }
   };
 
   const handlePlayAllActive = (detail: ApiPlaylistDetail) => {
@@ -2226,46 +2365,57 @@ export const PlaylistScreen: React.FC<PlaylistScreenProps> = ({
                       )}
                     </View>
                   ) : (
-                    activePlaylist.tracks.map((track, index) => (
-                      <DraggableTrackRow
-                        key={track.id}
-                        track={track}
-                        index={index}
-                        totalTracks={activePlaylist.tracks.length}
-                        canEdit={activePlaylist.can_edit}
-                        canReorder={
-                          activePlaylist.can_edit &&
-                          activePlaylist.tracks.length > 1
-                        }
-                        isRtl={isRtl}
-                        lang={lang}
-                        isPlaying={
-                          playingTrack?.id === track.id && isAudioPlaying
-                        }
-                        draggingIndex={draggingTrackIndex}
-                        hoverIndex={hoverTrackIndex}
-                        rowStepHeight={measuredRowStep}
-                        onRowMeasured={(stepH) => {
-                          if (Math.abs(stepH - measuredRowStep) > 1.5) {
-                            setMeasuredRowStep(stepH);
+                    activePlaylist.tracks.map((track, index) => {
+                      const trackDlKey = resolvePlaylistTrackDownloadKey(track);
+                      const isTrackSaved = offlineDownloads.some(
+                        (d) => d.key === trackDlKey
+                      );
+                      return (
+                        <DraggableTrackRow
+                          key={track.id}
+                          track={track}
+                          index={index}
+                          totalTracks={activePlaylist.tracks.length}
+                          canEdit={activePlaylist.can_edit}
+                          canReorder={
+                            activePlaylist.can_edit &&
+                            activePlaylist.tracks.length > 1
                           }
-                        }}
-                        onDragStart={(idx) => {
-                          setDraggingTrackIndex(idx);
-                          setHoverTrackIndex(idx);
-                        }}
-                        onDragHover={(targetIdx) => {
-                          setHoverTrackIndex((prev) =>
-                            prev === targetIdx ? prev : targetIdx
-                          );
-                        }}
-                        onDragRelease={(fromIdx, toIdx) => {
-                          void handleSlideReorderTrack(fromIdx, toIdx);
-                        }}
-                        onPlayPress={() => handlePlayTrackInActive(track)}
-                        onDeletePress={() => void handleDeleteTrack(track.id)}
-                      />
-                    ))
+                          isRtl={isRtl}
+                          lang={lang}
+                          isPlaying={
+                            playingTrack?.id === track.id && isAudioPlaying
+                          }
+                          isDownloaded={isTrackSaved}
+                          isDownloading={downloadingTrackKey === trackDlKey}
+                          draggingIndex={draggingTrackIndex}
+                          hoverIndex={hoverTrackIndex}
+                          rowStepHeight={measuredRowStep}
+                          onRowMeasured={(stepH) => {
+                            if (Math.abs(stepH - measuredRowStep) > 1.5) {
+                              setMeasuredRowStep(stepH);
+                            }
+                          }}
+                          onDragStart={(idx) => {
+                            setDraggingTrackIndex(idx);
+                            setHoverTrackIndex(idx);
+                          }}
+                          onDragHover={(targetIdx) => {
+                            setHoverTrackIndex((prev) =>
+                              prev === targetIdx ? prev : targetIdx
+                            );
+                          }}
+                          onDragRelease={(fromIdx, toIdx) => {
+                            void handleSlideReorderTrack(fromIdx, toIdx);
+                          }}
+                          onPlayPress={() => handlePlayTrackInActive(track)}
+                          onDownloadPress={() =>
+                            void handleDownloadPlaylistTrack(track)
+                          }
+                          onDeletePress={() => void handleDeleteTrack(track.id)}
+                        />
+                      );
+                    })
                   )}
                 </ScrollView>
               </>
@@ -4127,6 +4277,17 @@ const styles = StyleSheet.create({
     paddingVertical: 2,
     borderRadius: 6,
     backgroundColor: 'rgba(255, 255, 255, 0.05)',
+  },
+  trackDownloadBtn: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    backgroundColor: 'rgba(212, 175, 55, 0.1)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  trackDownloadBtnSaved: {
+    backgroundColor: 'rgba(45, 212, 191, 0.14)',
   },
   trackPlayBtn: {
     width: 30,

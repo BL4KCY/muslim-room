@@ -279,8 +279,10 @@ export interface WebCurrentUser {
   username: string;
   email: string;
   fullname?: string;
+  picture_url?: string | null;
   plan?: 'free' | 'pro' | 'premium' | string;
   is_pro?: boolean;
+  download_count?: number;
 }
 
 export interface WebRegistrationResponse {
@@ -1356,4 +1358,585 @@ export class WebVoteRoomRealtimeClient {
       }
     }
   }
+}
+
+// ============================================================================
+// Web Profile Preferences (Display Name, Sanitized Avatar, Preferred Reciter)
+// Note: Only non-sensitive UI display preferences are stored here; auth tokens
+// are NEVER stored in localStorage/sessionStorage.
+// ============================================================================
+
+function sanitizeWebUserId(rawUserId: string): string {
+  const cleaned = String(rawUserId || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48);
+  return cleaned || 'guest';
+}
+
+function getWebDisplayNameKey(userId: string): string {
+  return `qr_web_display_name_${sanitizeWebUserId(userId)}`;
+}
+
+function getWebAvatarKey(userId: string): string {
+  return `qr_web_avatar_img_${sanitizeWebUserId(userId)}`;
+}
+
+function getWebPreferredReciterKey(userId: string): string {
+  return `qr_web_pref_reciter_${sanitizeWebUserId(userId)}`;
+}
+
+export function loadWebCustomDisplayName(userId: string): string | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(getWebDisplayNameKey(userId));
+    const trimmed = raw ? raw.trim().replace(/\s+/g, ' ') : '';
+    return trimmed.length >= 2 && trimmed.length <= 60 ? trimmed : null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveWebCustomDisplayName(userId: string, name: string): string {
+  const cleaned = name.trim().replace(/\s+/g, ' ').slice(0, 60);
+  if (cleaned.length < 2) {
+    throw new Error('Name must be at least 2 characters.');
+  }
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage.setItem(getWebDisplayNameKey(userId), cleaned);
+    } catch {
+      // Ignore quota errors
+    }
+  }
+  return cleaned;
+}
+
+export function clearWebCustomDisplayName(userId: string): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.removeItem(getWebDisplayNameKey(userId));
+  } catch {
+    // Ignore storage error
+  }
+}
+
+export function loadWebCustomAvatar(userId: string): string | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(getWebAvatarKey(userId));
+    if (!raw) return null;
+    if (
+      raw.startsWith('data:image/jpeg;base64,') ||
+      raw.startsWith('data:image/png;base64,') ||
+      raw.startsWith('https://')
+    ) {
+      return raw;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function clearWebCustomAvatar(userId: string): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.removeItem(getWebAvatarKey(userId));
+  } catch {
+    // Ignore storage error
+  }
+}
+
+const MAX_AVATAR_UPLOAD_BYTES = 5 * 1024 * 1024; // 5 MB limit
+
+async function hasAllowedImageMagicBytes(file: File): Promise<boolean> {
+  const slice = file.slice(0, 12);
+  const buf = new Uint8Array(await slice.arrayBuffer());
+  if (buf.length < 4) return false;
+
+  // PNG: 89 50 4E 47
+  const isPng =
+    buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47;
+  // JPEG: FF D8 FF
+  const isJpeg = buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff;
+  // WEBP: "RIFF" .... "WEBP"
+  const isWebp =
+    buf.length >= 12 &&
+    buf[0] === 0x52 &&
+    buf[1] === 0x49 &&
+    buf[2] === 0x46 &&
+    buf[3] === 0x46 &&
+    buf[8] === 0x57 &&
+    buf[9] === 0x45 &&
+    buf[10] === 0x42 &&
+    buf[11] === 0x50;
+
+  return isPng || isJpeg || isWebp;
+}
+
+/**
+ * Validates extension, MIME allow-list, size (<= 5 MB), and magic bytes,
+ * then re-encodes the image via `<canvas>` to a clean 256x256 JPEG data URL
+ * (stripping EXIF/active metadata) and persists it per user.
+ */
+export async function processAndSaveWebAvatarFile(
+  userId: string,
+  file: File
+): Promise<string> {
+  const allowedMimes = ['image/jpeg', 'image/png', 'image/webp'];
+  if (!allowedMimes.includes(file.type)) {
+    throw new Error('Only PNG, JPG, and WEBP images are allowed.');
+  }
+  if (file.size <= 0 || file.size > MAX_AVATAR_UPLOAD_BYTES) {
+    throw new Error('Image size must be under 5 MB.');
+  }
+  const validMagic = await hasAllowedImageMagicBytes(file);
+  if (!validMagic) {
+    throw new Error('Invalid image file header.');
+  }
+
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('Could not decode image.'));
+      el.src = objectUrl;
+    });
+
+    const targetSize = 256;
+    const canvas = document.createElement('canvas');
+    canvas.width = targetSize;
+    canvas.height = targetSize;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      throw new Error('Image canvas context unavailable.');
+    }
+
+    // Center-crop square
+    const minSide = Math.min(img.naturalWidth || targetSize, img.naturalHeight || targetSize);
+    const sx = Math.max(0, ((img.naturalWidth || targetSize) - minSide) / 2);
+    const sy = Math.max(0, ((img.naturalHeight || targetSize) - minSide) / 2);
+    ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, targetSize, targetSize);
+
+    const sanitizedDataUrl = canvas.toDataURL('image/jpeg', 0.86);
+    if (typeof window !== 'undefined') {
+      window.localStorage.setItem(getWebAvatarKey(userId), sanitizedDataUrl);
+    }
+    return sanitizedDataUrl;
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+}
+
+export function loadWebPreferredReciterId(
+  userId: string,
+  allowedIds: readonly string[],
+  fallbackId: string
+): string {
+  if (typeof window === 'undefined') return fallbackId;
+  try {
+    const stored = window.localStorage.getItem(getWebPreferredReciterKey(userId));
+    if (stored && allowedIds.includes(stored)) {
+      return stored;
+    }
+  } catch {
+    // Ignore storage error
+  }
+  return fallbackId;
+}
+
+export function saveWebPreferredReciterId(
+  userId: string,
+  reciterId: string,
+  allowedIds: readonly string[]
+): void {
+  if (!allowedIds.includes(reciterId) || typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(getWebPreferredReciterKey(userId), reciterId);
+  } catch {
+    // Ignore storage error
+  }
+}
+
+// ============================================================================
+// Web Structured Mock Premium Activation & 3-Download Limit (`POST /users/me/downloads`)
+// Mirrors the Mobile App Premium & Download Quota Architecture
+// ============================================================================
+
+export const FREE_WEB_DOWNLOAD_LIMIT = 3;
+
+export type WebPremiumPlanTierId = 'monthly' | 'yearly' | 'lifetime';
+
+export interface WebPremiumPlanOption {
+  id: WebPremiumPlanTierId;
+  titleEn: string;
+  titleAr: string;
+  priceEn: string;
+  priceAr: string;
+  periodEn: string;
+  periodAr: string;
+  badgeEn: string | null;
+  badgeAr: string | null;
+  descriptionEn: string;
+  descriptionAr: string;
+  durationDays: number | null;
+}
+
+export interface WebPremiumSubscription {
+  status: 'free' | 'active';
+  planId: WebPremiumPlanTierId | null;
+  activatedAt: number | null;
+  renewsAt: number | null;
+  referenceCode: string | null;
+  source: 'free' | 'mock_activation' | 'backend';
+}
+
+export const WEB_MOCK_PREMIUM_PLANS: readonly WebPremiumPlanOption[] = [
+  {
+    id: 'monthly',
+    titleEn: 'Monthly Premium',
+    titleAr: 'اشتراك شهري مرن',
+    priceEn: '$0.99',
+    priceAr: '0.99$',
+    periodEn: '/ month',
+    periodAr: '/ شهرياً',
+    badgeEn: null,
+    badgeAr: null,
+    descriptionEn: 'Unlimited Quran MP3 downloads across all reciters, flexible monthly renewal.',
+    descriptionAr: 'تحميل غير محدود للتلاوات القرآنية مع تجديد شهري مرن.',
+    durationDays: 30,
+  },
+  {
+    id: 'yearly',
+    titleEn: 'Annual Premium',
+    titleAr: 'اشتراك سنوي (الأوفر)',
+    priceEn: '$1.75',
+    priceAr: '1.75$',
+    periodEn: '/ year',
+    periodAr: '/ سنوياً',
+    badgeEn: 'BEST VALUE • SAVE 37%',
+    badgeAr: 'الأفضل قيمة • وفّر ٣٧٪',
+    descriptionEn: 'Full year of unlimited downloads across all 114 Surahs & Hafs/Warsh Riwayat.',
+    descriptionAr: 'عام كامل من التحميل غير المحدود لجميع السور والروايات.',
+    durationDays: 365,
+  },
+  {
+    id: 'lifetime',
+    titleEn: 'Lifetime Supporter',
+    titleAr: 'عضوية مدى الحياة',
+    priceEn: '$2.65',
+    priceAr: '2.65$',
+    periodEn: 'one-time',
+    periodAr: 'دفعة واحدة',
+    badgeEn: 'LIFETIME ACCESS',
+    badgeAr: 'وصول دائم',
+    descriptionEn: 'Permanent unlimited downloads on web & mobile with no recurring renewals.',
+    descriptionAr: 'وصول دائم للتحميل غير المحدود بدون أي تجديد متكرر.',
+    durationDays: null,
+  },
+] as const;
+
+export const WEB_FREE_SUBSCRIPTION: WebPremiumSubscription = {
+  status: 'free',
+  planId: null,
+  activatedAt: null,
+  renewsAt: null,
+  referenceCode: null,
+  source: 'free',
+};
+
+function isValidWebPlanTierId(val: unknown): val is WebPremiumPlanTierId {
+  return val === 'monthly' || val === 'yearly' || val === 'lifetime';
+}
+
+export function getWebPremiumPlanById(
+  planId: WebPremiumPlanTierId | null | undefined
+): WebPremiumPlanOption | null {
+  if (!planId) return null;
+  return WEB_MOCK_PREMIUM_PLANS.find((p) => p.id === planId) || null;
+}
+
+function getWebPremiumSubKey(userId: string): string {
+  return `qr_web_premium_sub_${sanitizeWebUserId(userId)}`;
+}
+
+function getWebDownloadCountKey(userId: string): string {
+  return `qr_web_dl_count_${sanitizeWebUserId(userId)}`;
+}
+
+function generateWebMockReference(planId: WebPremiumPlanTierId): string {
+  const prefix =
+    planId === 'lifetime' ? 'LFT' : planId === 'yearly' ? 'YRL' : 'MTH';
+  const suffix = Math.random().toString(36).slice(2, 8).toUpperCase();
+  return `QR-${prefix}-${suffix}`;
+}
+
+export function readWebJwtPlanClaim(
+  rawToken: string | null = inMemoryAccessToken
+): 'premium' | 'free' | null {
+  if (!rawToken || typeof window === 'undefined') return null;
+  try {
+    const parts = rawToken.split('.');
+    if (parts.length !== 3) return null;
+    const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const padLen = (4 - (base64.length % 4)) % 4;
+    const jsonStr = window.atob(base64 + '='.repeat(padLen));
+    const payload = JSON.parse(jsonStr) as { plan?: unknown } | null;
+    if (payload?.plan === 'premium') return 'premium';
+    if (payload?.plan === 'free') return 'free';
+  } catch {
+    // Ignore malformed payload
+  }
+  return null;
+}
+
+type WebPremiumListener = (
+  userId: string,
+  subscription: WebPremiumSubscription
+) => void;
+const webPremiumListeners = new Set<WebPremiumListener>();
+
+export function subscribeWebPremiumChanges(
+  listener: WebPremiumListener
+): () => void {
+  webPremiumListeners.add(listener);
+  return () => {
+    webPremiumListeners.delete(listener);
+  };
+}
+
+function notifyWebPremiumListeners(
+  userId: string,
+  subscription: WebPremiumSubscription
+): void {
+  for (const listener of webPremiumListeners) {
+    try {
+      listener(userId, subscription);
+    } catch {
+      // Ignore subscriber error
+    }
+  }
+}
+
+export function loadWebPremiumSubscription(
+  userId: string,
+  backendIsPro?: boolean
+): WebPremiumSubscription {
+  if (backendIsPro || readWebJwtPlanClaim() === 'premium') {
+    return {
+      status: 'active',
+      planId: 'yearly',
+      activatedAt: null,
+      renewsAt: null,
+      referenceCode: 'QR-BACKEND-PRO',
+      source: 'backend',
+    };
+  }
+  if (typeof window === 'undefined') return WEB_FREE_SUBSCRIPTION;
+
+  try {
+    const raw = window.localStorage.getItem(getWebPremiumSubKey(userId));
+    if (!raw) return WEB_FREE_SUBSCRIPTION;
+    const parsed = JSON.parse(raw) as Partial<WebPremiumSubscription> | null;
+    if (
+      parsed &&
+      parsed.status === 'active' &&
+      isValidWebPlanTierId(parsed.planId)
+    ) {
+      const renewsAt =
+        typeof parsed.renewsAt === 'number' && Number.isFinite(parsed.renewsAt)
+          ? parsed.renewsAt
+          : null;
+      if (renewsAt !== null && renewsAt <= Date.now()) {
+        window.localStorage.removeItem(getWebPremiumSubKey(userId));
+        return WEB_FREE_SUBSCRIPTION;
+      }
+      return {
+        status: 'active',
+        planId: parsed.planId,
+        activatedAt:
+          typeof parsed.activatedAt === 'number' &&
+          Number.isFinite(parsed.activatedAt)
+            ? parsed.activatedAt
+            : Date.now(),
+        renewsAt,
+        referenceCode:
+          typeof parsed.referenceCode === 'string' && parsed.referenceCode
+            ? parsed.referenceCode
+            : generateWebMockReference(parsed.planId),
+        source: 'mock_activation',
+      };
+    }
+  } catch {
+    // Fail closed to free plan
+  }
+  return WEB_FREE_SUBSCRIPTION;
+}
+
+export function isWebUserPremium(
+  userId: string,
+  backendIsPro?: boolean
+): boolean {
+  return loadWebPremiumSubscription(userId, backendIsPro).status === 'active';
+}
+
+export function activateWebPremiumMock(
+  userId: string,
+  planId: WebPremiumPlanTierId
+): WebPremiumSubscription {
+  const safePlanId: WebPremiumPlanTierId = isValidWebPlanTierId(planId)
+    ? planId
+    : 'yearly';
+  const plan = getWebPremiumPlanById(safePlanId) || WEB_MOCK_PREMIUM_PLANS[1];
+  const now = Date.now();
+  const renewsAt =
+    plan.durationDays !== null
+      ? now + plan.durationDays * 24 * 60 * 60 * 1000
+      : null;
+
+  const nextSub: WebPremiumSubscription = {
+    status: 'active',
+    planId: safePlanId,
+    activatedAt: now,
+    renewsAt,
+    referenceCode: generateWebMockReference(safePlanId),
+    source: 'mock_activation',
+  };
+
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage.setItem(
+        getWebPremiumSubKey(userId),
+        JSON.stringify(nextSub)
+      );
+    } catch {
+      // Ignore storage error
+    }
+  }
+  notifyWebPremiumListeners(userId, nextSub);
+  return nextSub;
+}
+
+export function cancelWebPremiumMock(userId: string): WebPremiumSubscription {
+  const freeSub: WebPremiumSubscription = { ...WEB_FREE_SUBSCRIPTION };
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage.setItem(
+        getWebPremiumSubKey(userId),
+        JSON.stringify(freeSub)
+      );
+    } catch {
+      // Ignore storage error
+    }
+  }
+  notifyWebPremiumListeners(userId, freeSub);
+  return freeSub;
+}
+
+export function loadWebDownloadCount(
+  userId: string,
+  initialFromBackend?: number
+): number {
+  const safeInitial =
+    typeof initialFromBackend === 'number' &&
+    Number.isInteger(initialFromBackend) &&
+    initialFromBackend >= 0
+      ? initialFromBackend
+      : 0;
+  if (typeof window === 'undefined') return safeInitial;
+
+  try {
+    const raw = window.localStorage.getItem(getWebDownloadCountKey(userId));
+    const parsed = raw !== null ? Number(raw) : 0;
+    const stored = Number.isInteger(parsed) && parsed >= 0 ? parsed : 0;
+    const best = Math.max(stored, safeInitial);
+    if (best !== stored) {
+      window.localStorage.setItem(getWebDownloadCountKey(userId), String(best));
+    }
+    return best;
+  } catch {
+    return safeInitial;
+  }
+}
+
+export function saveWebDownloadCount(userId: string, count: number): number {
+  const safe = Number.isInteger(count) && count >= 0 ? count : 0;
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage.setItem(getWebDownloadCountKey(userId), String(safe));
+    } catch {
+      // Ignore storage error
+    }
+  }
+  return safe;
+}
+
+/**
+ * Calls `/app`'s `POST /api/v1/users/me/downloads` to register a download slot
+ * and enforce the 3-Surah Free limit (`403 Forbidden` when Free user hits 3).
+ */
+export async function consumeWebDownloadSlot(
+  userId: string,
+  backendIsPro?: boolean
+): Promise<
+  | { allowed: true; downloadCount: number; remaining: number | null }
+  | { allowed: false; downloadCount: number }
+> {
+  const verifiedPremium = isWebUserPremium(userId, backendIsPro);
+  const currentLocalCount = loadWebDownloadCount(userId);
+
+  if (!verifiedPremium && currentLocalCount >= FREE_WEB_DOWNLOAD_LIMIT) {
+    return { allowed: false, downloadCount: currentLocalCount };
+  }
+
+  try {
+    const headers = buildRoadmapHeaders();
+    delete headers['Content-Type'];
+    const res = await fetch(`${getApiBaseUrl()}/users/me/downloads`, {
+      method: 'POST',
+      credentials: 'include',
+      headers,
+    });
+
+    if (res.status === 403) {
+      const capped = saveWebDownloadCount(userId, FREE_WEB_DOWNLOAD_LIMIT);
+      if (!verifiedPremium) {
+        return { allowed: false, downloadCount: capped };
+      }
+      return { allowed: true, downloadCount: capped, remaining: null };
+    }
+
+    if (res.ok) {
+      const body = (await res.json().catch(() => null)) as {
+        download_count?: unknown;
+        remaining?: unknown;
+      } | null;
+      const dlCount =
+        typeof body?.download_count === 'number' &&
+        Number.isInteger(body.download_count) &&
+        body.download_count >= 0
+          ? body.download_count
+          : currentLocalCount + 1;
+      const remaining =
+        body?.remaining === null
+          ? null
+          : typeof body?.remaining === 'number' && Number.isFinite(body.remaining)
+            ? Math.max(0, Math.floor(body.remaining))
+            : verifiedPremium
+              ? null
+              : Math.max(0, FREE_WEB_DOWNLOAD_LIMIT - dlCount);
+      const saved = saveWebDownloadCount(userId, dlCount);
+      return { allowed: true, downloadCount: saved, remaining };
+    }
+  } catch {
+    // Fall back to local quota check when offline/unreachable
+  }
+
+  const incremented = saveWebDownloadCount(userId, currentLocalCount + 1);
+  return {
+    allowed: true,
+    downloadCount: incremented,
+    remaining: verifiedPremium
+      ? null
+      : Math.max(0, FREE_WEB_DOWNLOAD_LIMIT - incremented),
+  };
 }

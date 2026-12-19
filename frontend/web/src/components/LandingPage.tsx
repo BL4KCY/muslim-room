@@ -50,11 +50,13 @@ import {
   listWebPlaylistInvites,
   listWebVoteEventInvites,
   listWebVoteEvents,
+  loadWebPreferredReciterId,
   moveWebPlaylistTrack,
   removeWebPlaylistInvite,
   removeWebPlaylistTrack,
   removeWebVoteEventInvite,
   removeWebVoteSuggestion,
+  saveWebPreferredReciterId,
   setWebPlaylistInvite,
   suggestWebVoteTrack,
   unvoteWebSuggestion,
@@ -69,6 +71,7 @@ interface LandingPageProps {
   onToggleLang: () => void;
   onNavigateAuth: (initialMode: 'login' | 'signup') => void;
   user?: UserProfile | null;
+  onUpdateUser?: (patch: Partial<UserProfile>) => void;
   onLogout?: () => void;
 }
 
@@ -259,12 +262,20 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   onToggleLang,
   onNavigateAuth,
   user = null,
+  onUpdateUser,
   onLogout,
 }) => {
   const t = TRANSLATIONS[lang];
 
   // Left Playlists Sidebar (always visible) & Full Playlist Page state (connected to Backend + WebSocket)
   const [showSignInRequiredNotice, setShowSignInRequiredNotice] = useState(false);
+  // Playlists sidebar: open by default on large screens, collapsed (overlay drawer) on small ones
+  const [isPlaylistsOpen, setIsPlaylistsOpen] = useState(true);
+  useEffect(() => {
+    if (typeof window !== 'undefined' && window.innerWidth < 1024) {
+      setIsPlaylistsOpen(false);
+    }
+  }, []);
   const [signInNoticeTarget, setSignInNoticeTarget] = useState<'playlist' | 'community'>('playlist');
   const [isCreatePlaylistModalOpen, setIsCreatePlaylistModalOpen] = useState(false);
   const [isAddSuratModalOpen, setIsAddSuratModalOpen] = useState(false);
@@ -1456,17 +1467,31 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   const userMenuRef = useRef<HTMLDivElement | null>(null);
   const [webRecents, setWebRecents] = useState<WebRecentEntry[]>([]);
   const [preferredRiwayah, setPreferredRiwayah] = useState<RiwayahType>('hafs');
+  const [preferredReciterId, setPreferredReciterId] = useState<string>(
+    POPULAR_RECITERS[0].id
+  );
 
   const webUserStorageId = user ? String(user.id).replace(/[^a-zA-Z0-9_-]/g, '') : '';
+  const allowedReciterIds = POPULAR_RECITERS.map((r) => r.id);
+  const preferredReciterObj =
+    POPULAR_RECITERS.find((r) => r.id === preferredReciterId) || POPULAR_RECITERS[0];
 
   // Load per-user recents & preferences (only surah/reciter refs — never auth tokens)
   useEffect(() => {
     if (!webUserStorageId) {
       setWebRecents([]);
       setPreferredRiwayah('hafs');
+      setPreferredReciterId(POPULAR_RECITERS[0].id);
       return;
     }
     setWebRecents(loadWebRecents(webUserStorageId));
+    setPreferredReciterId(
+      loadWebPreferredReciterId(
+        webUserStorageId,
+        allowedReciterIds,
+        POPULAR_RECITERS[0].id
+      )
+    );
     try {
       const rawPref = window.localStorage.getItem(`qr_web_pref_riwayah_${webUserStorageId}`);
       setPreferredRiwayah(rawPref === 'warsh' ? 'warsh' : 'hafs');
@@ -1502,6 +1527,14 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       window.localStorage.setItem(`qr_web_pref_riwayah_${webUserStorageId}`, next);
     } catch {
       /* storage unavailable — keep in-memory preference */
+    }
+  };
+
+  const handleChangePreferredReciter = (nextReciterId: string) => {
+    if (!allowedReciterIds.includes(nextReciterId)) return;
+    setPreferredReciterId(nextReciterId);
+    if (webUserStorageId) {
+      saveWebPreferredReciterId(webUserStorageId, nextReciterId, allowedReciterIds);
     }
   };
 
@@ -1791,7 +1824,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       openReciterModal(matchedReciters[0]);
       setIsSearchDropdownOpen(false);
     } else if (matchedSurahs.length > 0) {
-      openReciterModal(POPULAR_RECITERS[0]);
+      openReciterModal(preferredReciterObj);
       setModalSurahQuery(matchedSurahs[0].nameEn);
       setIsSearchDropdownOpen(false);
     } else if (matchedRooms.length > 0) {
@@ -1966,7 +1999,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                           className="w-full px-4 py-2.5 text-start hover:bg-[#0D382B]/10 flex items-center justify-between gap-3 transition cursor-pointer"
                           onMouseDown={() => {
                             setIsSearchDropdownOpen(false);
-                            openReciterModal(POPULAR_RECITERS[0]);
+                            openReciterModal(preferredReciterObj);
                             setModalSurahQuery(surah.nameEn);
                           }}
                         >
@@ -2064,9 +2097,17 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   aria-expanded={isUserMenuOpen}
                   className="flex items-center gap-2 ps-1 pe-3 py-1 rounded-full bg-[#0D382B] hover:bg-[#07241B] text-white shadow-sm transition cursor-pointer"
                 >
-                  <span className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-[#D4AF37] text-[#061713] font-extrabold text-sm flex items-center justify-center shrink-0 uppercase">
-                    {(user.displayName || '?').trim().charAt(0) || '?'}
-                  </span>
+                  {user.avatarUrl ? (
+                    <img
+                      src={user.avatarUrl}
+                      alt={user.displayName}
+                      className="w-8 h-8 sm:w-9 sm:h-9 rounded-full object-cover border border-[#D4AF37]/60 shrink-0"
+                    />
+                  ) : (
+                    <span className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-[#D4AF37] text-[#061713] font-extrabold text-sm flex items-center justify-center shrink-0 uppercase">
+                      {(user.displayName || '?').trim().charAt(0) || '?'}
+                    </span>
+                  )}
                   <span className="hidden sm:inline font-bold text-sm truncate max-w-32">
                     {user.displayName}
                   </span>
@@ -2188,10 +2229,36 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           playingTrack ? 'pb-28' : 'pb-4'
         }`}
       >
-      {/* Playlists Box (sticks beside the main box while the page scrolls) */}
+      {/* Re-open button (shown while the playlists box is collapsed) */}
+      {!isPlaylistsOpen && (
+        <button
+          type="button"
+          onClick={() => setIsPlaylistsOpen(true)}
+          className="sticky top-[80px] sm:top-[86px] w-10 h-10 rounded-full bg-[#062319]/90 border border-white/10 text-[#EEECE4] hover:bg-[#0B2C22] flex items-center justify-center shadow-lg transition cursor-pointer shrink-0"
+          aria-label={lang === 'ar' ? 'فتح قوائم التشغيل' : 'Open playlists'}
+          title={lang === 'ar' ? 'فتح قوائم التشغيل' : 'Open playlists'}
+        >
+          <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M4 6h16M4 12h16M4 18h10" />
+          </svg>
+        </button>
+      )}
+
+      {/* Backdrop for the drawer on small screens */}
+      {isPlaylistsOpen && (
+        <div
+          className="lg:hidden fixed inset-0 z-30 bg-black/50"
+          onClick={() => setIsPlaylistsOpen(false)}
+          aria-hidden="true"
+        />
+      )}
+
+      {/* Playlists Box (sticks beside the main box on lg+, overlay drawer below lg) */}
       <aside
         aria-label={lang === 'ar' ? 'قوائم التشغيل' : 'Playlists'}
-        className="sticky top-[80px] sm:top-[86px] w-64 sm:w-72 lg:w-80 shrink-0"
+        className={`${
+          isPlaylistsOpen ? '' : 'hidden'
+        } fixed start-3 z-40 lg:sticky lg:start-auto lg:z-auto top-[80px] sm:top-[86px] w-[min(20rem,calc(100vw-1.5rem))] lg:w-80 shrink-0`}
         style={{
           height: playingTrack ? 'calc(100vh - 196px)' : 'calc(100vh - 102px)',
         }}
@@ -2203,6 +2270,18 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               {lang === 'ar' ? 'قوائم التشغيل' : 'Playlists'}
             </h2>
 
+            <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setIsPlaylistsOpen(false)}
+              className="w-10 h-10 rounded-full border border-white/15 text-[#EEECE4] hover:bg-white/10 flex items-center justify-center transition cursor-pointer shrink-0"
+              aria-label={lang === 'ar' ? 'إغلاق قوائم التشغيل' : 'Close playlists'}
+              title={lang === 'ar' ? 'إغلاق قوائم التشغيل' : 'Close playlists'}
+            >
+              <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M6 6l12 12M18 6L6 18" />
+              </svg>
+            </button>
             {(
               <button
                 type="button"
@@ -2225,6 +2304,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 </svg>
               </button>
             )}
+            </div>
           </div>
 
           {/* Slider Body */}
@@ -2259,6 +2339,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                     onClick={() => {
                       setSettingsSection(null);
                       setActivePlaylistId(pl.id);
+                      if (window.innerWidth < 1024) setIsPlaylistsOpen(false);
                       window.scrollTo({ top: 0, behavior: 'smooth' });
                     }}
                     className={`w-full text-start bg-transparent border-0 p-0 py-1 pr-3 cursor-pointer group transition relative ${
@@ -2316,6 +2397,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             lang={lang}
             dir={t.dir}
             user={user}
+            onUpdateUser={onUpdateUser}
             section={settingsSection}
             onSectionChange={handleOpenSettingsPage}
             onBack={handleScrollToTop}
@@ -2330,6 +2412,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             }}
             preferredRiwayah={preferredRiwayah}
             onChangePreferredRiwayah={handleChangePreferredRiwayah}
+            preferredReciterId={preferredReciterId}
+            onChangePreferredReciter={handleChangePreferredReciter}
             webRecents={webRecents}
             onClearRecents={handleClearWebRecents}
             onPlayRecent={(rec, sur, riwayah) => handlePlaySurah(rec, sur, riwayah)}

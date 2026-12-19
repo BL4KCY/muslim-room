@@ -20,13 +20,16 @@ import {
   clearMobileSession,
   completeGoogleCallbackUrlMobile,
   isMobileCurrentlyOffline,
+  loadMobileCustomDisplayName,
   loadMobileUserPlan,
   maskEmailMobile,
   probeMobileConnection,
   readLastKnownOfflineUser,
   restoreMobileSession,
+  saveMobileBackendDownloadCount,
   saveMobileUserPlan,
   subscribeMobileConnectivity,
+  subscribeMobilePremiumChanges,
 } from './src/services/api';
 
 export default function App() {
@@ -63,10 +66,25 @@ export default function App() {
       try {
         const oauthUser = await completeGoogleCallbackUrlMobile(incomingUrl);
         if (!cancelled && oauthUser) {
+          const uid = String(oauthUser.id);
+          const customName = await loadMobileCustomDisplayName(uid);
+          const dlCount =
+            typeof oauthUser.download_count === 'number' &&
+            Number.isInteger(oauthUser.download_count) &&
+            oauthUser.download_count >= 0
+              ? oauthUser.download_count
+              : 0;
+          await saveMobileBackendDownloadCount(uid, dlCount);
           setUser({
-            id: String(oauthUser.id),
-            displayName: oauthUser.username,
+            id: uid,
+            displayName: customName || oauthUser.username,
             maskedEmail: maskEmailMobile(oauthUser.email),
+            pictureUrl:
+              typeof oauthUser.picture_url === 'string' &&
+              oauthUser.picture_url.startsWith('https://')
+                ? oauthUser.picture_url
+                : null,
+            downloadCount: dlCount,
             isPro: Boolean(
               oauthUser.is_pro ||
                 oauthUser.plan === 'pro' ||
@@ -88,6 +106,10 @@ export default function App() {
           id: String(knownOffline.id),
           displayName: knownOffline.username,
           maskedEmail: maskEmailMobile(knownOffline.email),
+          downloadCount:
+            typeof knownOffline.download_count === 'number'
+              ? knownOffline.download_count
+              : 0,
           isPro: Boolean(knownOffline.is_pro),
         });
       }
@@ -97,10 +119,25 @@ export default function App() {
       if (!handledByOAuth) {
         const currentUser = await restoreMobileSession();
         if (!cancelled && currentUser) {
+          const uid = String(currentUser.id);
+          const customName = await loadMobileCustomDisplayName(uid);
+          const dlCount =
+            typeof currentUser.download_count === 'number' &&
+            Number.isInteger(currentUser.download_count) &&
+            currentUser.download_count >= 0
+              ? currentUser.download_count
+              : 0;
+          await saveMobileBackendDownloadCount(uid, dlCount);
           setUser({
-            id: String(currentUser.id),
-            displayName: currentUser.username,
+            id: uid,
+            displayName: customName || currentUser.username,
             maskedEmail: maskEmailMobile(currentUser.email),
+            pictureUrl:
+              typeof currentUser.picture_url === 'string' &&
+              currentUser.picture_url.startsWith('https://')
+                ? currentUser.picture_url
+                : null,
+            downloadCount: dlCount,
             isPro: Boolean(
               currentUser.is_pro ||
                 currentUser.plan === 'pro' ||
@@ -160,8 +197,14 @@ export default function App() {
         if (!cancelled) setAppUserPlan(plan);
       }
     );
+    const unsubPremium = subscribeMobilePremiumChanges((changedUserId, sub) => {
+      if (!cancelled && changedUserId === activeOfflineOwner.id) {
+        setAppUserPlan(sub.status === 'active' ? 'pro' : 'free');
+      }
+    });
     return () => {
       cancelled = true;
+      unsubPremium();
     };
   }, [user, lastKnownOfflineUser]);
 
@@ -215,6 +258,9 @@ export default function App() {
           lang={lang}
           onToggleLang={toggleLanguage}
           user={user}
+          onUpdateUser={(patch) =>
+            setUser((prev) => (prev ? { ...prev, ...patch } : prev))
+          }
           onLogout={() => {
             clearMobileSession();
             setUser(null);
