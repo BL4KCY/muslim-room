@@ -12,6 +12,23 @@ EventName = Annotated[
 
 
 class EventCreate(BaseModel):
+  model_config = ConfigDict(
+    json_schema_extra={
+      "example": {
+        "name": "Friday",
+        "visibility": "public",
+        "vote_license": "everyone",
+        "city": "Casablanca",
+        "beacon": {
+          "uuid": "f7826da6-4fa2-4e98-8024-bc5b71e0893e",
+          "major": 1,
+          "minor": 2,
+          "is_active": True,
+        },
+      }
+    }
+  )
+
   name: EventName
   visibility: Visibility = Visibility.PUBLIC
   vote_license: VoteLicense = VoteLicense.EVERYONE
