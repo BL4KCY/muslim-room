@@ -761,3 +761,52 @@ def test_list_events_filtered_by_city(client, session, redis):
   assert "Global 2" in bob_names
   assert "Berlin Event" in bob_names
   assert "Casablanca Event" in bob_names  # owner bypass
+
+
+def test_delete_event_cascades_to_beacon(client, session, redis):
+  users = make_users(session, redis, ["alice"])
+  create = client.post(
+    "/api/v1/trackvote",
+    json={
+      "name": "Event With Beacon",
+      "beacon": {
+        "uuid": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+        "major": 9,
+        "minor": 9,
+        "is_active": True,
+      },
+    },
+    headers=headers_for(users["alice"]),
+  )
+  assert create.status_code == 201, create.text
+  event_id = create.json()["id"]
+
+  # Beacon is detectable before delete
+  detect_before = client.get(
+    f"{URL}/detect",
+    params={
+      "uuid": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+      "major": 9,
+      "minor": 9,
+    },
+    headers=headers_for(users["alice"]),
+  )
+  assert detect_before.json()["detected"] is True
+
+  # Delete the event → beacon should be cascade-deleted by DB FK
+  delete = client.delete(
+    f"/api/v1/trackvote/{event_id}", headers=headers_for(users["alice"])
+  )
+  assert delete.status_code == 204, delete.text
+
+  # Beacon no longer detectable
+  detect_after = client.get(
+    f"{URL}/detect",
+    params={
+      "uuid": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+      "major": 9,
+      "minor": 9,
+    },
+    headers=headers_for(users["alice"]),
+  )
+  assert detect_after.json()["detected"] is False

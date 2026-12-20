@@ -50,7 +50,9 @@ class VoteEvent(SQLModel, table=True):
     default_factory=lambda: datetime.now(UTC),
     sa_column_kwargs={"onupdate": lambda: datetime.now(UTC)},
   )
-  beacons: Mapped[list["Beacon"]] = Relationship(back_populates="vote_event")
+  beacons: Mapped[list["Beacon"]] = Relationship(
+    back_populates="vote_event", sa_relationship_kwargs={"passive_deletes": True}
+  )
 
 
 class VoteEventInvite(SQLModel, table=True):
