@@ -19,6 +19,9 @@ class EventCreate(BaseModel):
         "visibility": "public",
         "vote_license": "everyone",
         "city": "Casablanca",
+        "starts_at": "2026-12-21T19:00:00Z",
+        "ends_at": "2026-12-21T22:00:00Z",
+        "is_active": True,
         "beacon": {
           "uuid": "f7826da6-4fa2-4e98-8024-bc5b71e0893e",
           "major": 1,
