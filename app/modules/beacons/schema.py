@@ -40,6 +40,15 @@ class BeaconCreate(BaseModel):
   is_active: bool = True
 
 
+class BeaconNestedCreate(BaseModel):
+  """Beacon fields nested inside event creation: vote_event_id is set by the service."""
+
+  uuid: str
+  major: int = Field(ge=0, le=65535)
+  minor: int = Field(ge=0, le=65535)
+  is_active: bool = True
+
+
 class BeaconUpdate(BaseModel):
   uuid: str
   major: int = Field(ge=0, le=65535)

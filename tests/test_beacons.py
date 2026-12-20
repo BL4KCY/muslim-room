@@ -10,7 +10,7 @@ from app.modules.trackvote import service as trackvote_service
 from app.modules.trackvote.model import VoteEvent
 from app.modules.trackvote.schema import EventCreate
 from app.modules.users.model import User
-from app.modules.users.types import JoinMethod
+from app.modules.users.types import City, JoinMethod
 
 
 class FakeRedis:
@@ -523,6 +523,241 @@ def test_unauthenticated_rejected(client):
   assert response.status_code == 401, response.text
 
 
-def test_service_detect_normalizes_uuid():
-  """Detect normalizes beacon UUID regardless of case/form."""
-  pass
+def test_event_creation_with_city(client, session, redis):
+  users = make_users(session, redis, ["alice"])
+  response = client.post(
+    "/api/v1/trackvote",
+    json={
+      "name": "City Event",
+      "city": "Casablanca",
+    },
+    headers=headers_for(users["alice"]),
+  )
+  assert response.status_code == 201, response.text
+  data = response.json()
+  assert data["city"] == "Casablanca"
+  assert data["name"] == "City Event"
+
+
+def test_event_creation_defaults_to_global_city(client, session, redis):
+  users = make_users(session, redis, ["alice"])
+  response = client.post(
+    "/api/v1/trackvote",
+    json={"name": "Global Event"},
+    headers=headers_for(users["alice"]),
+  )
+  assert response.status_code == 201, response.text
+  data = response.json()
+  assert data["city"] == "Global"
+
+
+def test_event_creation_with_beacon(client, session, redis):
+  users = make_users(session, redis, ["alice"])
+  response = client.post(
+    "/api/v1/trackvote",
+    json={
+      "name": "Beacon Event",
+      "city": "Rabat",
+      "beacon": {
+        "uuid": "f7826da6-4fa2-4e98-8024-bc5b71e0893e",
+        "major": 1,
+        "minor": 2,
+        "is_active": True,
+      },
+    },
+    headers=headers_for(users["alice"]),
+  )
+  assert response.status_code == 201, response.text
+  data = response.json()
+  assert data["city"] == "Rabat"
+  # Verify beacon was created and linked
+  beacon_resp = client.get(
+    f"{URL}/detect",
+    params={"uuid": "f7826da6-4fa2-4e98-8024-bc5b71e0893e", "major": 1, "minor": 2},
+    headers=headers_for(users["alice"]),
+  )
+  assert beacon_resp.status_code == 200
+  beacon_data = beacon_resp.json()
+  assert beacon_data["detected"] is True
+  assert beacon_data["event"]["id"] == data["id"]
+
+
+def test_event_creation_with_duplicate_beacon_conflict(client, session, redis):
+  users = make_users(session, redis, ["alice"])
+  # First event with beacon
+  client.post(
+    "/api/v1/trackvote",
+    json={
+      "name": "First Event",
+      "beacon": {
+        "uuid": "11111111-1111-1111-1111-111111111111",
+        "major": 5,
+        "minor": 6,
+      },
+    },
+    headers=headers_for(users["alice"]),
+  )
+  # Second event with same beacon → conflict
+  response = client.post(
+    "/api/v1/trackvote",
+    json={
+      "name": "Second Event",
+      "beacon": {
+        "uuid": "11111111-1111-1111-1111-111111111111",
+        "major": 5,
+        "minor": 6,
+      },
+    },
+    headers=headers_for(users["alice"]),
+  )
+  assert response.status_code == 409, response.text
+
+
+def test_city_restricted_event_matching_city_enters(client, session, redis):
+  users = make_users(session, redis, ["alice", "bob", "carol"])
+  # Set bob's city to Casablanca
+  bob = session.get(User, users["bob"]["id"])
+  bob.city = City.CASABLANCA
+  session.add(bob)
+  session.commit()
+
+  # Alice creates a Casablanca event
+  create = client.post(
+    "/api/v1/trackvote",
+    json={"name": "Casablanca Event", "city": "Casablanca"},
+    headers=headers_for(users["alice"]),
+  )
+  assert create.status_code == 201
+  event_id = create.json()["id"]
+
+  # Bob (Casablanca) can enter
+  get_bob = client.get(
+    f"/api/v1/trackvote/{event_id}", headers=headers_for(users["bob"])
+  )
+  assert get_bob.status_code == 200, get_bob.text
+
+  # Alice (owner, Global) can enter - owner bypasses city check
+  get_alice = client.get(
+    f"/api/v1/trackvote/{event_id}", headers=headers_for(users["alice"])
+  )
+  assert get_alice.status_code == 200, get_alice.text
+
+  # Carol (Global, not owner) cannot enter
+  get_carol = client.get(
+    f"/api/v1/trackvote/{event_id}", headers=headers_for(users["carol"])
+  )
+  assert get_carol.status_code == 404, get_carol.text
+
+
+def test_city_restricted_event_non_matching_city_denied(client, session, redis):
+  users = make_users(session, redis, ["alice", "bob"])
+  bob = session.get(User, users["bob"]["id"])
+  bob.city = City.RABAT
+  session.add(bob)
+  session.commit()
+
+  create = client.post(
+    "/api/v1/trackvote",
+    json={"name": "Berlin Event", "city": "Berlin"},
+    headers=headers_for(users["alice"]),
+  )
+  assert create.status_code == 201
+  event_id = create.json()["id"]
+
+  # Bob (Rabat) cannot enter Berlin event
+  response = client.get(
+    f"/api/v1/trackvote/{event_id}", headers=headers_for(users["bob"])
+  )
+  assert response.status_code == 404, response.text
+
+
+def test_global_event_accessible_by_all(client, session, redis):
+  users = make_users(session, redis, ["alice", "bob"])
+  bob = session.get(User, users["bob"]["id"])
+  bob.city = City.CASABLANCA
+  session.add(bob)
+  session.commit()
+
+  create = client.post(
+    "/api/v1/trackvote",
+    json={"name": "Global Event", "city": "Global"},
+    headers=headers_for(users["alice"]),
+  )
+  assert create.status_code == 201
+  event_id = create.json()["id"]
+
+  # Bob (Casablanca) can enter Global event
+  response = client.get(
+    f"/api/v1/trackvote/{event_id}", headers=headers_for(users["bob"])
+  )
+  assert response.status_code == 200, response.text
+
+
+def test_owner_bypasses_city_check(client, session, redis):
+  users = make_users(session, redis, ["alice"])
+  # Alice is Global, creates a Casablanca event (she's the owner)
+  create = client.post(
+    "/api/v1/trackvote",
+    json={"name": "Owner Event", "city": "Casablanca"},
+    headers=headers_for(users["alice"]),
+  )
+  assert create.status_code == 201
+  event_id = create.json()["id"]
+
+  # Owner can enter their own event despite city mismatch
+  response = client.get(
+    f"/api/v1/trackvote/{event_id}", headers=headers_for(users["alice"])
+  )
+  assert response.status_code == 200, response.text
+
+
+def test_list_events_filtered_by_city(client, session, redis):
+  users = make_users(session, redis, ["alice", "bob"])
+  bob = session.get(User, users["bob"]["id"])
+  bob.city = City.CASABLANCA
+  session.add(bob)
+  session.commit()
+
+  # Alice creates Casablanca event
+  client.post(
+    "/api/v1/trackvote",
+    json={"name": "Casablanca Event", "city": "Casablanca"},
+    headers=headers_for(users["alice"]),
+  )
+  # Bob creates Berlin event
+  client.post(
+    "/api/v1/trackvote",
+    json={"name": "Berlin Event", "city": "Berlin"},
+    headers=headers_for(users["bob"]),
+  )
+  # Both create Global events
+  client.post(
+    "/api/v1/trackvote",
+    json={"name": "Global 1", "city": "Global"},
+    headers=headers_for(users["alice"]),
+  )
+  client.post(
+    "/api/v1/trackvote",
+    json={"name": "Global 2", "city": "Global"},
+    headers=headers_for(users["bob"]),
+  )
+
+  # Alice (Global) sees only Global events + her own Casablanca event
+  alice_list = client.get("/api/v1/trackvote", headers=headers_for(users["alice"]))
+  assert alice_list.status_code == 200
+  alice_events = alice_list.json()
+  alice_names = {e["name"] for e in alice_events}
+  assert "Global 1" in alice_names
+  assert "Global 2" in alice_names
+  assert "Casablanca Event" in alice_names
+  assert "Berlin Event" not in alice_names
+
+  # Bob (Casablanca) sees Global events + his Berlin + Casablanca (Alice's)
+  bob_list = client.get("/api/v1/trackvote", headers=headers_for(users["bob"]))
+  assert bob_list.status_code == 200
+  bob_events = bob_list.json()
+  bob_names = {e["name"] for e in bob_events}
+  assert "Global 1" in bob_names
+  assert "Global 2" in bob_names
+  assert "Berlin Event" in bob_names
+  assert "Casablanca Event" in bob_names  # owner bypass

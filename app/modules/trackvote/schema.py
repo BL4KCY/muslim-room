@@ -2,7 +2,9 @@ from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
+from app.modules.beacons.schema import BeaconNestedCreate
 from app.modules.trackvote.model import Visibility, VoteLicense
+from app.modules.users.types import City
 
 EventName = Annotated[
   str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)
@@ -13,12 +15,15 @@ class EventCreate(BaseModel):
   name: EventName
   visibility: Visibility = Visibility.PUBLIC
   vote_license: VoteLicense = VoteLicense.EVERYONE
+  city: City = City.GLOBAL
+  beacon: BeaconNestedCreate | None = None
 
 
 class EventUpdate(BaseModel):
   name: EventName | None = None
   visibility: Visibility | None = None
   vote_license: VoteLicense | None = None
+  city: City | None = None
 
 
 class SuggestionCreate(BaseModel):
@@ -55,6 +60,7 @@ class EventSummary(BaseModel):
   name: str
   visibility: Visibility
   vote_license: VoteLicense
+  city: City
   version: int
   # Filled in by the service, per user.
   is_member: bool = False

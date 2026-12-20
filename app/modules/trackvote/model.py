@@ -7,6 +7,7 @@ from sqlalchemy.orm import Mapped
 from sqlmodel import Field, Relationship, SQLModel
 
 from app.modules.playlists.model import Visibility
+from app.modules.users.types import City
 
 if TYPE_CHECKING:
   from app.modules.beacons.model import Beacon
@@ -34,6 +35,7 @@ class VoteEvent(SQLModel, table=True):
   name: str = Field(max_length=100)
   visibility: Visibility = Visibility.PUBLIC
   vote_license: VoteLicense = VoteLicense.EVERYONE
+  city: City = City.GLOBAL
   description: str | None = None
   starts_at: datetime | None = None
   ends_at: datetime | None = None
