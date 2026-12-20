@@ -1,6 +1,6 @@
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
-from app.modules.users.types import FullName, JoinMethod, Username
+from app.modules.users.types import City, FullName, JoinMethod, Username
 
 
 class UserBase(BaseModel):
@@ -11,6 +11,8 @@ class UserBase(BaseModel):
   username: Username | None = None
 
   email: EmailStr
+
+  city: City | None = None
 
   is_verified: bool | None = None
 

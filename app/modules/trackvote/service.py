@@ -14,6 +14,7 @@ from fastapi import HTTPException, status
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session
 
+from app.modules.beacons.model import Beacon
 from app.modules.trackvote import permissions, repository
 from app.modules.trackvote.events import AccessChanged, AccessRevoked, Event, Updated
 from app.modules.trackvote.model import (
@@ -35,6 +36,7 @@ from app.modules.trackvote.schema import (
   SuggestionOut,
   TrackRef,
 )
+from app.modules.users.model import User
 from app.modules.users.service import get_user_by_username
 
 MAX_SUGGESTIONS = 200
@@ -60,14 +62,18 @@ def _load(
   if event is None:
     raise _not_found()
   invite = repository.get_invite(session, event_id, user_id)
-  if not permissions.can_view(event, invite, user_id):
+  user = session.get(User, user_id)
+  user_city = user.city if user is not None else None
+  if not permissions.can_view(event, invite, user_id, user_city):
     raise _not_found()
   return event, invite
 
 
 def _load_for_vote(session: Session, event_id: int, user_id: int) -> VoteEvent:
   event, invite = _load(session, event_id, user_id, lock=True)
-  if not permissions.can_vote(event, invite, user_id):
+  user = session.get(User, user_id)
+  user_city = user.city if user is not None else None
+  if not permissions.can_vote(event, invite, user_id, user_city):
     raise _forbidden("you cannot suggest or vote in this event")
   return event
 
@@ -186,9 +192,22 @@ def _commit_change(
 
 
 def create_event(session: Session, user_id: int, body: EventCreate) -> EventDetail:
-  event = VoteEvent(owner_id=user_id, **body.model_dump())
+  event = VoteEvent(owner_id=user_id, **body.model_dump(exclude={"beacon"}))
   session.add(event)
   session.flush()
+  if body.beacon is not None:
+    beacon = Beacon(
+      uuid=body.beacon.uuid,
+      major=body.beacon.major,
+      minor=body.beacon.minor,
+      vote_event_id=event.id,
+      is_active=body.beacon.is_active,
+    )
+    session.add(beacon)
+    try:
+      session.flush()
+    except IntegrityError:
+      raise _conflict("beacon identifier already registered") from None
   detail = _detail(session, event, user_id)
   session.commit()
   return detail

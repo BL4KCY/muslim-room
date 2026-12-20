@@ -22,3 +22,17 @@ class JoinMethod(StrEnum):
   FACEBOOK_OAUTH = "facebook"
 
   GITHUB_OAUTH = "github"
+
+
+class City(StrEnum):
+  CASABLANCA = "Casablanca"
+  RABAT = "Rabat"
+  SIDI_SLIMANE = "Sidi_Slimane"
+  BERLIN = "Berlin"
+  BEN_GUERIR = "BenGuerir"
+  GUERCIF = "Guercif"
+  TAOUJDATE = "Taoujdate"
+  MARRAKECH = "Marrakech"
+  SIDI_BIBI = "Sidi_Bibi"
+  KHMISSATE = "Khmissate"
+  GLOBAL = "Global"
