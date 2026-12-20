@@ -1,10 +1,15 @@
 from datetime import UTC, datetime
 from enum import StrEnum
+from typing import TYPE_CHECKING
 
 from sqlalchemy import UniqueConstraint
-from sqlmodel import Field, SQLModel
+from sqlalchemy.orm import Mapped
+from sqlmodel import Field, Relationship, SQLModel
 
 from app.modules.playlists.model import Visibility
+
+if TYPE_CHECKING:
+  from app.modules.beacons.model import Beacon
 
 __all__ = [
   "Suggestion",
@@ -29,13 +34,21 @@ class VoteEvent(SQLModel, table=True):
   name: str = Field(max_length=100)
   visibility: Visibility = Visibility.PUBLIC
   vote_license: VoteLicense = VoteLicense.EVERYONE
-  # Goes up by one on every change, so clients can detect missed events.
+  description: str | None = None
+  starts_at: datetime | None = None
+  ends_at: datetime | None = None
+  is_active: bool = True
   version: int = 0
   # The track that won the last round (ids only: playback is the client's job).
   now_playing_reciter_id: int | None = None
   now_playing_moshaf_id: int | None = None
   now_playing_surah_number: int | None = None
   created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
+  updated_at: datetime = Field(
+    default_factory=lambda: datetime.now(UTC),
+    sa_column_kwargs={"onupdate": lambda: datetime.now(UTC)},
+  )
+  beacons: Mapped[list["Beacon"]] = Relationship(back_populates="vote_event")
 
 
 class VoteEventInvite(SQLModel, table=True):
