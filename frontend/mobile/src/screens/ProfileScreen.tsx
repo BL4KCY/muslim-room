@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   View,
   Text,
@@ -17,7 +17,7 @@ import {
   useAudioPlayerStatus,
   setAudioModeAsync,
 } from 'expo-audio';
-import { COLORS, FONTS } from '../theme/colors';
+import { FONTS } from '../theme/colors';
 import { MobileUser } from './AuthScreen';
 import {
   ApiPlaylistDetail,
@@ -178,7 +178,6 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
   onToggleLang,
   user,
   onLogout,
-  onBackToHome,
   onOpenPlaylist,
   onOpenOfflineMode,
   offlineDownloadsCount = 0,
@@ -284,6 +283,21 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
       cancelled = true;
     };
   }, [user.id]);
+
+  // Reminders are scheduled with translated text: reschedule when the language changes
+  const lastNotifLangRef = useRef(lang);
+  useEffect(() => {
+    if (lastNotifLangRef.current === lang) return;
+    lastNotifLangRef.current = lang;
+    if (
+      notifPrefs.dailyWird ||
+      notifPrefs.kahfFriday ||
+      notifPrefs.halaqahs ||
+      notifPrefs.adhkar
+    ) {
+      void syncMobileNotificationReminders(user.id, notifPrefs, lang);
+    }
+  }, [lang, notifPrefs, user.id]);
 
   // General Settings State
   const [audioQuality, setAudioQuality] = useState<'320' | '128' | '64'>('320');

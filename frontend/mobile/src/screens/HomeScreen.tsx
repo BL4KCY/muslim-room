@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { useNearbyMajlis } from '../services/useNearbyMajlis';
 import {
   View,
   Text,
@@ -18,7 +19,7 @@ import {
   useAudioPlayerStatus,
   setAudioModeAsync,
 } from 'expo-audio';
-import { COLORS, FONTS } from '../theme/colors';
+import { FONTS } from '../theme/colors';
 import { MobileUser } from './AuthScreen';
 import {
   ApiPlaylistDetail,
@@ -81,7 +82,6 @@ import { OfflineScreen } from './OfflineScreen';
 import {
   SearchIcon,
   CommunityIcon,
-  PlayShortcutIcon,
   NavHomeIcon,
   NavPlaylistIcon,
   NavCommunityIcon,
@@ -100,7 +100,6 @@ import {
   QuranBookIcon,
   DownloadIcon,
   DownloadedCheckIcon,
-  CrownProIcon,
 } from '../components/HomeIcons';
 
 const MUSLIM_AVATAR = require('../../assets/young.png');
@@ -658,9 +657,35 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   };
 
   const isRtl = t.isRtl;
+  const { nearby: nearbyMajlis, dismiss: dismissNearbyMajlis } =
+    useNearbyMajlis(true);
 
   return (
     <View style={styles.screen}>
+      {nearbyMajlis && activeTab !== 'community' && (
+        <View style={styles.nearbyMajlisBanner}>
+          <TouchableOpacity
+            style={{ flex: 1 }}
+            activeOpacity={0.85}
+            onPress={() => {
+              setSelectedCommunityEventId(nearbyMajlis.eventId);
+              setActiveTab('community');
+              dismissNearbyMajlis();
+            }}
+          >
+            <Text style={styles.nearbyMajlisTitle}>
+              {lang === 'ar' ? 'أنت قرب مجلس' : 'You are near a Majlis'}
+            </Text>
+            <Text style={styles.nearbyMajlisName} numberOfLines={1}>
+              {nearbyMajlis.title} ·{' '}
+              {lang === 'ar' ? 'اضغط للانضمام' : 'Tap to open'}
+            </Text>
+          </TouchableOpacity>
+          <TouchableOpacity onPress={dismissNearbyMajlis} hitSlop={10}>
+            <Text style={styles.nearbyMajlisClose}>✕</Text>
+          </TouchableOpacity>
+        </View>
+      )}
       {homeToast && (
         <View style={styles.homeFloatingToast}>
           <Text style={styles.homeFloatingToastText}>{homeToast}</Text>
@@ -3822,6 +3847,25 @@ const styles = StyleSheet.create({
   },
 
   /* Clean Bottom Navigation Bar */
+  nearbyMajlisBanner: {
+    position: 'absolute',
+    top: Platform.OS === 'android' ? 40 : 56,
+    left: 16,
+    right: 16,
+    zIndex: 50,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    backgroundColor: '#12352B',
+    borderWidth: 1,
+    borderColor: '#D4AF37',
+    borderRadius: 16,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+  },
+  nearbyMajlisTitle: { color: '#D4AF37', fontSize: 13, fontWeight: '700' },
+  nearbyMajlisName: { color: '#D4E2DC', fontSize: 12, marginTop: 2 },
+  nearbyMajlisClose: { color: '#D4E2DC', fontSize: 16 },
   bottomNav: {
     flexDirection: 'row',
     justifyContent: 'space-around',

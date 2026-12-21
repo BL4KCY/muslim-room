@@ -1,5 +1,5 @@
 {
-  "name": "quran-room-mobile",
+  "name": "muslim-room-mobile",
   "version": "1.0.0",
   "private": true,
   "main": "index.js",
@@ -25,6 +25,7 @@
     "expo-web-browser": "~58.1.0",
     "react": "19.3.0",
     "react-native": "0.88.1",
+    "react-native-ble-plx": "^3.5.1",
     "react-native-svg": "15.16.0"
   },
   "devDependencies": {

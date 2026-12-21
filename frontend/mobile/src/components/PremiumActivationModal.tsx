@@ -150,8 +150,8 @@ export const PremiumActivationModal: React.FC<PremiumActivationModalProps> = ({
               <View style={isRtl ? styles.alignRtl : styles.alignLtr}>
                 <Text style={styles.headerTitle}>
                   {lang === 'ar'
-                    ? 'عضوية Quran Room Premium'
-                    : 'Quran Room Premium'}
+                    ? 'عضوية Muslim Room Premium'
+                    : 'Muslim Room Premium'}
                 </Text>
                 <Text style={styles.headerSubtitle}>
                   {isCurrentlyActive

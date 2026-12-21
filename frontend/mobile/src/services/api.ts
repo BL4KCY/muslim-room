@@ -39,36 +39,9 @@ const SECURE_STORE_CACHED_USER_KEY = 'quran_room_cached_user';
 const SECURE_STORE_LAST_USER_KEY = 'quran_room_last_offline_user';
 
 let mobileAccessToken: string | null = null;
-let mobileServerUrl = 'https://api.quranroom.local/v1';
 
 const MOBILE_DEVICE_UUID = 'rn-mobile-device-7a24f1';
 const MOBILE_APP_VERSION = '1.0.0';
-
-export function getMobileServerUrl(): string {
-  return mobileServerUrl;
-}
-
-export function setMobileServerUrl(rawUrl: string): {
-  valid: boolean;
-  error?: string;
-  sanitizedUrl?: string;
-} {
-  const trimmed = rawUrl.trim();
-  const isHttps = trimmed.startsWith('https://');
-  const isLocal =
-    trimmed.startsWith('http://127.0.0.1') ||
-    trimmed.startsWith('http://localhost') ||
-    trimmed.startsWith('http://10.0.2.2');
-
-  if (!isHttps && !isLocal) {
-    return {
-      valid: false,
-      error: 'Remote backend URLs must use HTTPS (or 127.0.0.1 / 10.0.2.2 for local emulator).',
-    };
-  }
-  mobileServerUrl = trimmed.replace(/\/$/, '');
-  return { valid: true, sanitizedUrl: mobileServerUrl };
-}
 
 export function setMobileAuthToken(token: string | null): void {
   mobileAccessToken = token;
@@ -1240,7 +1213,7 @@ async function ensureMobileNotificationPermissions(): Promise<boolean> {
 
   if (Platform.OS === 'android') {
     await Notifications.setNotificationChannelAsync(REMINDER_CHANNEL_ID, {
-      name: 'Quran Room Reminders',
+      name: 'Muslim Room Reminders',
       importance: Notifications.AndroidImportance.HIGH,
       sound: 'default',
       vibrationPattern: [0, 250, 250, 250],
@@ -1383,11 +1356,11 @@ export async function syncMobileNotificationReminders(
       identifier: 'qr-reminder-halaqahs-evening',
       content: {
         title:
-          lang === 'ar' ? 'حلقات التدارس المسائية' : 'Evening Study Circles',
+          lang === 'ar' ? 'مجالس المساء' : 'Evening Majlis',
         body:
           lang === 'ar'
-            ? 'تفقد حلقات التلاوة والتدبر المباشرة النشطة الآن.'
-            : 'Check live Quran study and listening circles starting this evening.',
+            ? 'تفقد المجالس المباشرة النشطة الآن.'
+            : 'Check live Majlis rooms starting this evening.',
         sound: 'default',
       },
       trigger: {
@@ -1414,8 +1387,8 @@ export async function sendTestMobileNotification(
     content: {
       title:
         lang === 'ar'
-          ? 'غرفة القرآن • تنبيه تجريبي'
-          : 'Quran Room • Test Reminder',
+          ? 'غرفة المسلم • تنبيه تجريبي'
+          : 'Muslim Room • Test Reminder',
       body:
         lang === 'ar'
           ? 'تذكيرات التلاوة والأوراد تعمل بنجاح على جهازك.'
@@ -1885,10 +1858,33 @@ export function getVoteEventMobile(eventId: number): Promise<ApiVoteEventDetail>
   return mobilePlaylistRequest<ApiVoteEventDetail>('GET', voteEventPathMobile(eventId));
 }
 
+export interface ApiBeaconInput {
+  uuid: string;
+  major: number;
+  minor: number;
+  is_active?: boolean;
+}
+
+export interface ApiBeaconDetection {
+  detected: boolean;
+  beacon: { id: number | null; uuid: string; major: number; minor: number; vote_event_id: number | null } | null;
+  event: { id: number; title: string } | null;
+}
+
+export function detectBeaconMobile(
+  uuid: string,
+  major: number,
+  minor: number
+): Promise<ApiBeaconDetection> {
+  const qs = `uuid=${encodeURIComponent(uuid)}&major=${major}&minor=${minor}`;
+  return mobilePlaylistRequest<ApiBeaconDetection>('GET', `/beacons/detect?${qs}`);
+}
+
 export function createVoteEventMobile(payload: {
   name: string;
   visibility: TrackVoteVisibility;
   vote_license: TrackVoteLicense;
+  beacon?: ApiBeaconInput;
 }): Promise<ApiVoteEventDetail> {
   return mobilePlaylistRequest<ApiVoteEventDetail>('POST', '/trackvote', payload);
 }
@@ -3231,27 +3227,3 @@ export async function removeMobileOfflineDownload(
   return remaining;
 }
 
-export async function clearAllMobileOfflineDownloads(
-  userId: string
-): Promise<void> {
-  if (Platform.OS === 'web') {
-    inMemoryOfflineDownloads = [];
-    return;
-  }
-  try {
-    const userDir = getOfflineUserDirectory(userId);
-    if (userDir.exists) {
-      userDir.delete();
-    }
-  } catch {
-    // Ignore directory removal error
-  }
-  try {
-    const manifest = getOfflineManifestFile(userId);
-    if (manifest.exists) {
-      manifest.delete();
-    }
-  } catch {
-    // Ignore manifest removal error
-  }
-}

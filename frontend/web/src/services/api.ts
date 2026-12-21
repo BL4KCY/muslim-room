@@ -1,5 +1,5 @@
 /**
- * Secure API Client & Session Helper for Quran Room (Web)
+ * Secure API Client & Session Helper for Muslim Room (Web)
  *
  * Security Compliance:
  * 1. Never stores sensitive auth tokens in localStorage or sessionStorage (prevents XSS token theft).
@@ -11,36 +11,9 @@
 
 let inMemoryAccessToken: string | null = null;
 let inMemoryCsrfToken: string | null = null;
-let configuredServerUrl = 'https://api.quranroom.local/v1';
 
 const SESSION_DEVICE_ID = 'web-client-session-uuid-9f81c2';
 const APP_VERSION = '1.0.0';
-
-export function getServerUrl(): string {
-  return configuredServerUrl;
-}
-
-export function setServerUrl(rawUrl: string): { valid: boolean; error?: string; sanitizedUrl?: string } {
-  const trimmed = rawUrl.trim();
-  try {
-    const parsed = new URL(trimmed);
-    const isLocalhost =
-      parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1';
-    if (parsed.protocol !== 'https:' && !isLocalhost) {
-      return {
-        valid: false,
-        error: 'Remote API servers must use HTTPS for encrypted communication.',
-      };
-    }
-    configuredServerUrl = parsed.origin + parsed.pathname.replace(/\/$/, '');
-    return { valid: true, sanitizedUrl: configuredServerUrl };
-  } catch {
-    return {
-      valid: false,
-      error: 'Please enter a valid URL (e.g., https://api.quranroom.org or http://127.0.0.1:3000).',
-    };
-  }
-}
 
 export function setInMemoryToken(token: string | null): void {
   inMemoryAccessToken = token;

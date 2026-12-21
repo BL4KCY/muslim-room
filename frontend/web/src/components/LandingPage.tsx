@@ -3328,7 +3328,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 className="w-10 h-10 object-contain"
                 draggable={false}
               />
-              <span className="text-xl font-extrabold text-[#F0CE63]">Quran Room</span>
+              <span className="text-xl font-extrabold text-[#F0CE63]">Muslim Room</span>
             </div>
             <p className="text-sm text-[#8A9E96] leading-relaxed">
               {lang === 'ar'
@@ -3382,7 +3382,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           </div>
         </div>
         <div className="max-w-7xl mx-auto px-4 sm:px-8 mt-8 pt-5 border-t border-white/10 text-xs text-[#6B8E7C] flex flex-wrap items-center justify-between gap-2">
-          <span>© {new Date().getFullYear()} Quran Room</span>
+          <span>© {new Date().getFullYear()} Muslim Room</span>
           <span>{lang === 'ar' ? 'جميع الحقوق محفوظة' : 'All rights reserved'}</span>
         </div>
       </footer>

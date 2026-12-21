@@ -24,7 +24,6 @@ import { MobileLanguage } from '../i18n/translations';
 import {
   FolderIcon,
   QuranBookIcon,
-  StarFavoriteIcon,
   HeadphonesIcon,
   SearchIcon,
   CloseIcon,
@@ -1394,33 +1393,6 @@ export const PlaylistScreen: React.FC<PlaylistScreenProps> = ({
     }
   };
 
-  // Quick toggle edit_license inside active modal (Owner)
-  const handleToggleEditLicenseQuick = async () => {
-    if (!activePlaylist || !activePlaylist.is_owner) return;
-    const nextLicense: PlaylistEditLicense =
-      activePlaylist.edit_license === 'everyone' ? 'invited' : 'everyone';
-    try {
-      const updated = await updatePlaylistMobile(activePlaylist.id, {
-        edit_license: nextLicense,
-      });
-      setActivePlaylist(updated);
-      await loadPlaylists(true);
-      showToast(
-        nextLicense === 'everyone'
-          ? lang === 'ar'
-            ? 'تم السماح للجميع بإضافة وترتيب السور'
-            : 'Collaborative editing enabled for everyone'
-          : lang === 'ar'
-            ? 'أصبح التعديل مقتصراً على المشرف والمدعوين بصلاحية تعديل'
-            : 'Editing restricted to owner & allowed members'
-      );
-    } catch (err) {
-      showToast(
-        err instanceof Error ? err.message : 'Failed to update permission.'
-      );
-    }
-  };
-
   // Delete Playlist (Owner)
   const handleDeletePlaylistRequest = (playlist: ApiPlaylistDetail) => {
     if (!playlist.is_owner && playlist.owner_id !== currentUserId) {
@@ -1697,7 +1669,6 @@ export const PlaylistScreen: React.FC<PlaylistScreenProps> = ({
     FAMOUS_RECITERS.find((r) => r.id === addReciterId) ||
     FAMOUS_RECITERS[0];
 
-  const featuredPlaylist = playlistsList[0] || null;
   const isAudioPlaying = playerStatus.playing;
 
   return (

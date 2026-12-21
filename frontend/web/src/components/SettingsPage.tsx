@@ -882,8 +882,8 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                           ? 'تغيير باقة الاشتراك التجريبية'
                           : 'Switch Mock Subscription Tier'
                         : lang === 'ar'
-                          ? 'اختر باقة Quran Room Premium'
-                          : 'Choose Your Quran Room Premium Plan'}
+                          ? 'اختر باقة Muslim Room Premium'
+                          : 'Choose Your Muslim Room Premium Plan'}
                     </div>
 
                     {WEB_MOCK_PREMIUM_PLANS.map((plan) => {
@@ -1193,8 +1193,8 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                 <div className="rounded-2xl bg-black/25 p-4">
                   <div className="font-bold mb-1">
                     {lang === 'ar'
-                      ? 'تطبيق Quran Room للجوال'
-                      : 'Quran Room Mobile App'}
+                      ? 'تطبيق Muslim Room للجوال'
+                      : 'Muslim Room Mobile App'}
                   </div>
                   <p className="text-sm text-[#9CB2A9]">
                     {lang === 'ar'

@@ -1,9 +1,9 @@
 openapi: 3.0.3
 info:
-  title: Quran Room (Al-Majlis) API Contract
+  title: Muslim Room (Al-Majlis) API Contract
   version: 1.0.0
   description: >
-    Single source of truth OpenAPI specification for Quran Room (Part A Identity,
+    Single source of truth OpenAPI specification for Muslim Room (Part A Identity,
     Part B Real-time Surah Vote & Khatmah Playlist Editor, Part C Web & Mobile clients).
 servers:
   - url: http://127.0.0.1:3000/v1
@@ -62,7 +62,7 @@ components:
 paths:
   /auth/register:
     post:
-      summary: Register a new Quran Room account
+      summary: Register a new Muslim Room account
       responses:
         '201':
           description: Account created and verification email dispatched
@@ -72,13 +72,13 @@ paths:
       responses:
         '200':
           description: Short-lived JWT access token + HttpOnly refresh cookie
-  /events:
+  /trackvote:
     get:
       summary: List public and invited Majlis recitation rooms
       responses:
         '200':
           description: Array of Majlis rooms
-  /events/{eventId}/votes:
+  /trackvote/{eventId}/suggestions:
     post:
       summary: Suggest or vote for a Surah recitation in a Majlis room
       responses:
@@ -98,10 +98,10 @@ paths:
           description: Requires Muhsin (premium) plan
         '409':
           description: Version conflict; client must refetch state
-  /beacons/{uuid}/event:
+  /beacons/detect:
     get:
-      summary: Resolve a nearby Masjid iBeacon UUID to its public Majlis event room
+      summary: Resolve a detected iBeacon (uuid, major, minor query params) to its Majlis event room
       responses:
         '200':
-          description: Public Majlis event metadata
+          description: Detection result: {detected, beacon, event}
 

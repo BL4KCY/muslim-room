@@ -5,6 +5,8 @@ what should i add:
 *connecting with google on mobile should open google app not the web browser
 
 
+notes on backend:
+*  Backend gaps I couldn't fix: I can only edit /frontend, so these stay as noted earlier. GET /beacons returns every user's beacons, not just the caller's. There is also no endpoint listing the UUIDs to scan for. The scan currently accepts any iBeacon and checks it against the server.
 
 
 
