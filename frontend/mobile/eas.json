@@ -14,7 +14,7 @@
         "buildType": "apk"
       },
       "env": {
-        "EXPO_PUBLIC_API_URL": "https://condo-reggae-advice-peoples.trycloudflare.com"
+        "EXPO_PUBLIC_API_URL": "https://francis-travelling-buses-premises.trycloudflare.com"
       }
     },
     "production": {

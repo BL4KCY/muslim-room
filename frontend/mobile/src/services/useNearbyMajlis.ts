@@ -8,6 +8,7 @@ export interface NearbyMajlis {
 }
 
 const RECHECK_UNKNOWN_MS = 60_000; // beacon not registered: ask the server again after this
+const RETRY_AFTER_ERROR_MS = 5_000; // lookup failed (offline/signed out): retry after this
 const LOST_AFTER_MS = 30_000; // beacon not heard for this long = we left
 
 /**
@@ -29,6 +30,7 @@ export function useNearbyMajlis(enabled: boolean) {
     }
     const known = new Map<string, { checkedAt: number; eventId: number | null; lastSeen: number }>();
     const inFlight = new Set<string>();
+    const failedAt = new Map<string, number>();
 
     const handle = (b: DetectedBeacon) => {
       const key = `${b.uuid}/${b.major}/${b.minor}`;
@@ -39,6 +41,8 @@ export function useNearbyMajlis(enabled: boolean) {
         if (entry.eventId !== null || now - entry.checkedAt < RECHECK_UNKNOWN_MS) return;
       }
       if (inFlight.has(key)) return;
+      const failed = failedAt.get(key);
+      if (failed !== undefined && now - failed < RETRY_AFTER_ERROR_MS) return;
       inFlight.add(key);
       detectBeaconMobile(b.uuid, b.major, b.minor)
         .then((res) => {
@@ -49,8 +53,8 @@ export function useNearbyMajlis(enabled: boolean) {
           }
         })
         .catch(() => {
-          // Offline or signed out: retry on a later advertisement
-          known.set(key, { checkedAt: Date.now(), eventId: null, lastSeen: Date.now() });
+          // Offline or signed out: don't cache, so the next advertisement retries
+          failedAt.set(key, Date.now());
         })
         .finally(() => inFlight.delete(key));
     };
@@ -80,7 +84,7 @@ export function useNearbyMajlis(enabled: boolean) {
   const dismiss = () => {
     if (nearbyRef.current) dismissedRef.current.add(nearbyRef.current.eventId);
     setNearby(null);
-  }
+  };
 
   return { nearby, status, dismiss };
 }

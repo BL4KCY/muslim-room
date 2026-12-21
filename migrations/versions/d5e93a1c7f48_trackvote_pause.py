@@ -31,7 +31,8 @@ def upgrade() -> None:
     "vote_events",
     sa.Column("now_playing_seq", sa.Integer(), nullable=False, server_default="0"),
   )
-  op.alter_column("vote_events", "now_playing_seq", server_default=None)
+  if op.get_bind().dialect.name != "sqlite":  # SQLite can't ALTER COLUMN
+    op.alter_column("vote_events", "now_playing_seq", server_default=None)
 
 
 def downgrade() -> None:
