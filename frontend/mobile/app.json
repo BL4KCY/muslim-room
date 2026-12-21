@@ -11,6 +11,14 @@
     "newArchEnabled": false,
     "plugins": [
       "expo-asset"
-    ]
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "ff9b1bcb-bea9-426b-82c3-ecfb87236682"
+      }
+    },
+    "android": {
+      "package": "com.skouma.quranroom"
+    }
   }
 }

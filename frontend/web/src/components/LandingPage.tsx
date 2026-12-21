@@ -1431,6 +1431,33 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   const [navbarSearch, setNavbarSearch] = useState('');
   const [isSearchDropdownOpen, setIsSearchDropdownOpen] = useState(false);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+  // Full-page search (small screens) + persisted search history
+  const [isMobileSearchOpen, setIsMobileSearchOpen] = useState(false);
+  const [searchHistory, setSearchHistory] = useState<string[]>([]);
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem('qr_search_history');
+      const parsed = raw ? JSON.parse(raw) : [];
+      if (Array.isArray(parsed)) {
+        setSearchHistory(parsed.filter((x): x is string => typeof x === 'string').slice(0, 8));
+      }
+    } catch {
+      // Ignore corrupted history
+    }
+  }, []);
+  const persistSearchHistory = (items: string[]) => {
+    setSearchHistory(items);
+    try {
+      window.localStorage.setItem('qr_search_history', JSON.stringify(items));
+    } catch {
+      // Storage unavailable (private mode)
+    }
+  };
+  const addSearchHistory = (query: string) => {
+    const q = query.trim();
+    if (!q) return;
+    persistSearchHistory([q, ...searchHistory.filter((h) => h.toLowerCase() !== q.toLowerCase())].slice(0, 8));
+  };
 
   // Horizontal drag-to-swipe refs for "Reciters for you" & "Most listened Surahs"
   const recitersScrollRef = useRef<HTMLDivElement | null>(null);
@@ -1820,6 +1847,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       return;
     }
     setIsSearchDropdownOpen(true);
+    addSearchHistory(navbarSearch);
     if (matchedReciters.length > 0) {
       openReciterModal(matchedReciters[0]);
       setIsSearchDropdownOpen(false);
@@ -1914,7 +1942,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           {/* Center Cluster: Home Circle + Pill Search Bar + Search Circle + Language Circle */}
           <form
             onSubmit={handleNavbarSearchSubmit}
-            className="flex items-center gap-2 sm:gap-2.5 flex-1 max-w-2xl mx-auto"
+            className="flex items-center justify-center gap-2 sm:gap-2.5 flex-1 max-w-2xl mx-auto"
             role="search"
           >
             {/* Circle Home Button (between Logo and Search Bar) */}
@@ -1941,7 +1969,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             </button>
 
             {/* Pill Search Input + Instant Results Dropdown */}
-            <div className="relative flex-1 min-w-0">
+            <div className="hidden md:block relative flex-1 min-w-0">
               <input
                 ref={searchInputRef}
                 type="search"
@@ -2054,6 +2082,12 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             {/* Circle Search Button (Logo Only, No Text) */}
             <button
               type="submit"
+              onClick={(e) => {
+                if (window.innerWidth < 768) {
+                  e.preventDefault();
+                  setIsMobileSearchOpen(true);
+                }
+              }}
               className="w-10 h-10 sm:w-11 sm:h-11 rounded-full border border-[#061713]/20 bg-[#E5E5E5]/85 hover:bg-[#0D382B] hover:text-white hover:border-[#0D382B] text-[#061713] flex items-center justify-center transition-all cursor-pointer shrink-0"
               aria-label={lang === 'ar' ? 'بحث' : 'Search'}
               title={lang === 'ar' ? 'بحث' : 'Search'}
@@ -2212,6 +2246,175 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           </div>
         </div>
       </header>
+
+      {isMobileSearchOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={lang === 'ar' ? 'بحث' : 'Search'}
+          dir={t.dir}
+          className="md:hidden fixed inset-0 z-[70] bg-[#051510] text-[#f8f5ee] flex flex-col"
+        >
+          <form
+            className="flex items-center gap-2 px-3 py-3 border-b border-white/10 shrink-0"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!normalizedQuery) return;
+              addSearchHistory(navbarSearch);
+              if (matchedReciters.length > 0) {
+                setIsMobileSearchOpen(false);
+                openReciterModal(matchedReciters[0]);
+              } else if (matchedSurahs.length > 0) {
+                setIsMobileSearchOpen(false);
+                openReciterModal(preferredReciterObj);
+                setModalSurahQuery(matchedSurahs[0].nameEn);
+              } else if (matchedRooms.length > 0) {
+                setIsMobileSearchOpen(false);
+                void openWebVoteRoomById(matchedRooms[0].id);
+              }
+            }}
+          >
+            <button
+              type="button"
+              onClick={() => setIsMobileSearchOpen(false)}
+              className="w-10 h-10 rounded-full border border-white/15 hover:bg-white/10 flex items-center justify-center shrink-0 cursor-pointer"
+              aria-label={lang === 'ar' ? 'إغلاق البحث' : 'Close search'}
+            >
+              <svg className="w-5 h-5 rtl:rotate-180" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M15 5l-7 7 7 7" />
+              </svg>
+            </button>
+            <input
+              autoFocus
+              type="search"
+              maxLength={100}
+              value={navbarSearch}
+              onChange={(e) => setNavbarSearch(e.target.value.replace(/[\u0000-\u001F\u007F]/g, ''))}
+              placeholder={t.searchPlaceholder}
+              aria-label={t.searchPlaceholder}
+              className="flex-1 min-w-0 h-11 rounded-full bg-white/10 border border-white/15 px-5 text-sm text-white placeholder-white/45 focus:outline-none focus:border-[#D4AF37]"
+            />
+          </form>
+
+          <div className="flex-1 overflow-y-auto px-3 py-3">
+            {normalizedQuery.length === 0 ? (
+              <div>
+                <div className="flex items-center justify-between px-2 pb-2">
+                  <h2 className="text-sm font-bold text-white/80">
+                    {lang === 'ar' ? 'سجل البحث' : 'Recent searches'}
+                  </h2>
+                  {searchHistory.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => persistSearchHistory([])}
+                      className="text-xs font-semibold text-[#D4AF37] cursor-pointer"
+                    >
+                      {lang === 'ar' ? 'مسح الكل' : 'Clear all'}
+                    </button>
+                  )}
+                </div>
+                {searchHistory.length === 0 ? (
+                  <p className="px-2 py-6 text-center text-sm text-white/50">
+                    {lang === 'ar' ? 'لا يوجد سجل بحث بعد' : 'No search history yet'}
+                  </p>
+                ) : (
+                  <ul className="divide-y divide-white/10">
+                    {searchHistory.map((h) => (
+                      <li key={h} className="flex items-center">
+                        <button
+                          type="button"
+                          onClick={() => setNavbarSearch(h)}
+                          className="flex-1 min-w-0 text-start px-2 py-3 text-sm truncate cursor-pointer"
+                        >
+                          {h}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => persistSearchHistory(searchHistory.filter((x) => x !== h))}
+                          className="w-9 h-9 flex items-center justify-center text-white/50 hover:text-white shrink-0 cursor-pointer"
+                          aria-label={lang === 'ar' ? 'حذف' : 'Remove'}
+                        >
+                          ✕
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            ) : !hasSearchResults ? (
+              <p className="px-2 py-8 text-center text-sm text-white/60">
+                {lang === 'ar'
+                  ? 'لا توجد نتائج مطابقة لبحثك'
+                  : 'No matching Reciters, Surahs, or Rooms found'}
+              </p>
+            ) : (
+              <ul className="divide-y divide-white/10">
+                {matchedReciters.map((reciter) => (
+                  <li key={`r-${reciter.id}`}>
+                    <button
+                      type="button"
+                      className="w-full text-start px-2 py-3 cursor-pointer"
+                      onClick={() => {
+                        addSearchHistory(navbarSearch);
+                        setIsMobileSearchOpen(false);
+                        openReciterModal(reciter);
+                      }}
+                    >
+                      <div className="text-sm font-bold">{lang === 'ar' ? reciter.nameAr : reciter.nameEn}</div>
+                      <div className="text-xs text-white/60">{lang === 'ar' ? reciter.nationalityAr : reciter.nationalityEn}</div>
+                    </button>
+                  </li>
+                ))}
+                {matchedSurahs.map((surah) => (
+                  <li key={`s-${surah.number}`}>
+                    <button
+                      type="button"
+                      className="w-full text-start px-2 py-3 flex items-center justify-between gap-3 cursor-pointer"
+                      onClick={() => {
+                        addSearchHistory(navbarSearch);
+                        setIsMobileSearchOpen(false);
+                        openReciterModal(preferredReciterObj);
+                        setModalSurahQuery(surah.nameEn);
+                      }}
+                    >
+                      <div>
+                        <div className="text-sm font-bold">{surah.number}. {surah.nameEn}</div>
+                        <div className="text-xs text-white/60">
+                          {surah.meaningEn} • {surah.ayahsCount} {lang === 'ar' ? 'آية' : 'Ayahs'}
+                        </div>
+                      </div>
+                      <span className="font-amiri text-base text-[#D4AF37] font-bold">{surah.nameAr}</span>
+                    </button>
+                  </li>
+                ))}
+                {matchedRooms.map((room) => (
+                  <li key={`m-${room.id}`}>
+                    <button
+                      type="button"
+                      className="w-full text-start px-2 py-3 flex items-center justify-between gap-3 cursor-pointer"
+                      onClick={() => {
+                        addSearchHistory(navbarSearch);
+                        setIsMobileSearchOpen(false);
+                        void openWebVoteRoomById(room.id);
+                      }}
+                    >
+                      <div>
+                        <div className="text-sm font-bold">{room.name}</div>
+                        <div className="text-xs text-white/60">
+                          {room.visibility === 'private'
+                            ? lang === 'ar' ? 'مجلس خاص' : 'Private Majlis'
+                            : lang === 'ar' ? 'مجلس عام' : 'Public Majlis'}
+                        </div>
+                      </div>
+                      <span className="text-xs font-semibold text-[#D4AF37]">{room.member_count} {t.listenersLabel}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </div>
+      )}
 
       {playlistToast && (
         <div
