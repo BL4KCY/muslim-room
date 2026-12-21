@@ -1,4 +1,4 @@
-from sqlmodel import Session, case, col, delete, func, or_, select
+from sqlmodel import Session, and_, case, col, delete, func, or_, select
 
 from app.modules.playlists.repository import usernames  # noqa: F401
 from app.modules.trackvote.model import (
@@ -9,6 +9,7 @@ from app.modules.trackvote.model import (
   VoteEventInvite,
 )
 from app.modules.users.model import User
+from app.modules.users.types import City
 
 
 def get_event(
@@ -45,19 +46,32 @@ def invite_counts(session: Session, event_ids: list[int]) -> dict[int, int]:
 
 def list_visible(session: Session, user_id: int) -> list[VoteEvent]:
   invited = select(VoteEventInvite.event_id).where(VoteEventInvite.user_id == user_id)
+  user = session.get(User, user_id)
+  user_city = user.city if user is not None else None
   # Events you own or belong to first, then the others; newest first.
   tier = case(
     (VoteEvent.owner_id == user_id, 0),
     (col(VoteEvent.id).in_(invited), 0),
     else_=1,
   )
+  # City filter: GLOBAL events are visible to everyone; city-restricted events
+  # only to users from that city. The owner always bypasses the city filter.
+  if user_city is not None:
+    city_filter = or_(VoteEvent.city == City.GLOBAL, VoteEvent.city == user_city)
+  else:
+    city_filter = VoteEvent.city == City.GLOBAL
   statement = (
     select(VoteEvent)
     .where(
       or_(
-        VoteEvent.visibility == Visibility.PUBLIC,
         VoteEvent.owner_id == user_id,
-        col(VoteEvent.id).in_(invited),
+        and_(
+          or_(
+            VoteEvent.visibility == Visibility.PUBLIC,
+            col(VoteEvent.id).in_(invited),
+          ),
+          city_filter,
+        ),
       )
     )
     .order_by(tier, col(VoteEvent.created_at).desc(), col(VoteEvent.id).desc())

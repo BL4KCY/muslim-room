@@ -3,7 +3,7 @@ from datetime import UTC, datetime
 from pydantic import EmailStr
 from sqlmodel import Field, SQLModel
 
-from app.modules.users.types import FullName, JoinMethod, Username
+from app.modules.users.types import City, FullName, JoinMethod, Username
 
 # Validatros
 
@@ -30,6 +30,8 @@ class UserBase(SQLModel):
 
 class User(UserBase, table=True):
   id: int | None = Field(None, primary_key=True)
+
+  city: City = Field(default=City.GLOBAL, index=True)
 
   created_at: datetime = Field(
     default_factory=lambda: datetime.now(UTC),

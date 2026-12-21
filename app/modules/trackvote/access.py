@@ -7,6 +7,7 @@ from sqlmodel import Session
 
 from app.db.database import engine
 from app.modules.trackvote import permissions, repository
+from app.modules.users.model import User
 
 
 class DbAccessChecker:
@@ -27,4 +28,6 @@ class DbAccessChecker:
       if event is None:
         return False
       invite = repository.get_invite(session, event_id, user_id)
-      return permissions.can_view(event, invite, user_id)
+      user = session.get(User, user_id)
+      user_city = user.city if user is not None else None
+      return permissions.can_view(event, invite, user_id, user_city)
