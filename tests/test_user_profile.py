@@ -40,7 +40,7 @@ def test_register_stores_city(client, session, no_email, extra, expected):
       "fullname": "Alice Smith",
       "username": "alice",
       "email": "alice@example.com",
-      "password": "secret",
+      "password": "secret-pass",
       **extra,
     },
   )

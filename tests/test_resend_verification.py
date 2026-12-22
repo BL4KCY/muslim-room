@@ -10,7 +10,7 @@ def register(client, email="alice@example.com", username="alice"):
       "fullname": "Alice Smith",
       "username": username,
       "email": email,
-      "password": "secret",
+      "password": "secret-pass",
     },
   )
 

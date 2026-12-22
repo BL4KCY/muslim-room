@@ -10,6 +10,9 @@ FullName = Annotated[
 ]
 
 
+Password = Annotated[str, Field(min_length=8, max_length=128)]
+
+
 class JoinMethod(StrEnum):
   PASSWORD_OAUTH = "password"
 

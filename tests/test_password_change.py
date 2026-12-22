@@ -1,7 +1,7 @@
 from tests.test_login import add_user
 
 
-def login(client, username="alice", password="secret"):
+def login(client, username="alice", password="secret-pass"):
   r = client.post(
     "/api/v1/auth/token", data={"username": username, "password": password}
   )
@@ -15,12 +15,12 @@ def test_password_change_success(client, session):
   r = client.post(
     "/api/v1/users/me/password",
     headers={"Authorization": f"Bearer {token}"},
-    json={"old_password": "secret", "new_password": "newsecret"},
+    json={"old_password": "secret-pass", "new_password": "newsecret"},
   )
   assert r.status_code == 200
   assert (
     client.post(
-      "/api/v1/auth/token", data={"username": "alice", "password": "secret"}
+      "/api/v1/auth/token", data={"username": "alice", "password": "secret-pass"}
     ).status_code
     == 401
   )

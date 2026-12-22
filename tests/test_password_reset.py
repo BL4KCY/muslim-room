@@ -5,7 +5,9 @@ from app.core.security import verify_password
 from app.modules.users.model import User
 
 
-def register(client, email="alice@example.com", username="alice", password="secret"):
+def register(
+  client, email="alice@example.com", username="alice", password="secret-pass"
+):
   return client.post(
     "/api/v1/auth/register",
     json={
@@ -74,10 +76,10 @@ def test_password_reset_flow(client, session, redis, monkeypatch):
 
   user = session.exec(select(User).where(User.email == "alice@example.com")).one()
   assert verify_password("newsecret", user.hashed_password)
-  assert not verify_password("secret", user.hashed_password)
+  assert not verify_password("secret-pass", user.hashed_password)
 
   old_login = client.post(
-    "/api/v1/auth/token", data={"username": "alice", "password": "secret"}
+    "/api/v1/auth/token", data={"username": "alice", "password": "secret-pass"}
   )
   assert old_login.status_code == 401
   new_login = client.post(
@@ -103,7 +105,7 @@ def test_reset_token_is_single_use(client, session, redis, monkeypatch):
   assert ok.status_code == 200
   replay = client.post(
     "/api/v1/auth/reset-password",
-    json={"token": "reset-token", "new_password": "other"},
+    json={"token": "reset-token", "new_password": "other-pass"},
   )
   assert replay.status_code == 400
   assert replay.json()["detail"] == "invalid or expired reset token"
@@ -135,5 +137,3 @@ def test_invalid_reset_token_rejected(client):
     json={"token": "nope", "new_password": "newsecret"},
   )
   assert response.status_code == 400
-
-
