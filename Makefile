@@ -19,3 +19,20 @@ down:
 reset-db:
 	@rm -f dev.db && uv run alembic upgrade head && touch app/db/database.py
 	@echo "✅ dev.db recreated and server reloaded"
+
+.PHONY: web mobile
+
+web:
+	@cd frontend/web && bun run dev
+
+mobile:
+	@cd frontend/mobile && bun run start
+
+.PHONY: all stop
+
+# Everything at once, in one tmux session
+all:
+	@./frontend/run-all.sh
+
+stop:
+	@tmux kill-session -t =muslim
