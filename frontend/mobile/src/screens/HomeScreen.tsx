@@ -1917,7 +1917,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                           ]}
                           numberOfLines={1}
                         >
-                          {ev.name}
+                          {ev.title}
                         </Text>
                         <Text style={styles.studyCardSubtitle} numberOfLines={1}>
                           {subtitle}

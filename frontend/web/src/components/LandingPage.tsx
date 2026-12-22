@@ -574,7 +574,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         if (!exists) return [detail, ...prev];
         return prev.map((item) => (item.id === detail.id ? detail : item));
       });
-      setEditVoteName(detail.name);
+      setEditVoteName(detail.title);
       setEditVoteVisibility(detail.visibility);
       setEditVoteLicense(detail.vote_license);
       if (resetManage) {
@@ -884,7 +884,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
     setIsCreatingVoteRoom(true);
     try {
       let detail = await createWebVoteEvent({
-        name: cleanName.slice(0, 100),
+        title: cleanName.slice(0, 100),
         visibility: newVoteVisibility,
         vote_license: newVoteLicense,
       });
@@ -1067,7 +1067,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
     setIsMutatingVoteRoom(true);
     try {
       const detail = await updateWebVoteEvent(activeVoteEvent.id, {
-        name: cleanName,
+        title: cleanName,
         visibility: editVoteVisibility,
         vote_license: editVoteLicense,
       });
@@ -1838,7 +1838,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   const matchedRooms =
     normalizedQuery && user
       ? voteEvents.filter((r) =>
-          r.name.toLowerCase().includes(normalizedQuery)
+          r.title.toLowerCase().includes(normalizedQuery)
         )
       : [];
   const hasSearchResults =
@@ -2061,7 +2061,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                           }}
                         >
                           <div>
-                            <div className="text-sm font-bold text-[#061713]">{room.name}</div>
+                            <div className="text-sm font-bold text-[#061713]">{room.title}</div>
                             <div className="text-xs text-[#061713]/65">
                               {room.visibility === 'private'
                                 ? lang === 'ar'
@@ -2403,7 +2403,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                       }}
                     >
                       <div>
-                        <div className="text-sm font-bold">{room.name}</div>
+                        <div className="text-sm font-bold">{room.title}</div>
                         <div className="text-xs text-white/60">
                           {room.visibility === 'private'
                             ? lang === 'ar' ? 'مجلس خاص' : 'Private Majlis'
@@ -3282,7 +3282,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                         </div>
                       </div>
                       <h3 className="text-lg font-bold text-white mb-1.5 break-words">
-                        {room.name}
+                        {room.title}
                       </h3>
                       <p className="text-xs text-[#9cb2a9] leading-relaxed mb-6">
                         {subtitleText}
@@ -4570,7 +4570,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                       </span>
                     </div>
                     <h2 className="text-2xl font-extrabold text-white truncate">
-                      {activeVoteEvent.name}
+                      {activeVoteEvent.title}
                     </h2>
                     <p className="text-xs text-[#9cb2a9] mt-1">
                       {activeVoteEvent.member_count}{' '}
