@@ -1,3 +1,5 @@
+from datetime import datetime
+
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
 from app.modules.users.types import City, FullName, JoinMethod, Username
@@ -59,6 +61,8 @@ class UserUpdate(BaseModel):
 class UserResponse(UserBase):
   id: int
   is_pro: bool = False
+  pro_started_at: datetime | None = None
+  pro_ends_at: datetime | None = None
   download_count: int = 0
 
 
