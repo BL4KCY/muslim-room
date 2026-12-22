@@ -38,8 +38,10 @@ from app.modules.trackvote.schema import (
 )
 from app.modules.users.model import User
 from app.modules.users.service import get_user_by_username
+from app.modules.users.types import City
 
 MAX_SUGGESTIONS = 200
+CLEARABLE_FIELDS = {"description", "starts_at", "ends_at"}
 
 
 def _not_found() -> HTTPException:
@@ -55,6 +57,11 @@ def _conflict(detail: str) -> HTTPException:
   return HTTPException(status.HTTP_409_CONFLICT, detail=detail)
 
 
+def _user_city(session: Session, user_id: int) -> City | None:
+  user = session.get(User, user_id)
+  return user.city if user is not None else None
+
+
 def _load(
   session: Session, event_id: int, user_id: int, *, lock: bool = False
 ) -> tuple[VoteEvent, VoteEventInvite | None]:
@@ -62,18 +69,14 @@ def _load(
   if event is None:
     raise _not_found()
   invite = repository.get_invite(session, event_id, user_id)
-  user = session.get(User, user_id)
-  user_city = user.city if user is not None else None
-  if not permissions.can_view(event, invite, user_id, user_city):
+  if not permissions.can_view(event, invite, user_id, _user_city(session, user_id)):
     raise _not_found()
   return event, invite
 
 
 def _load_for_vote(session: Session, event_id: int, user_id: int) -> VoteEvent:
   event, invite = _load(session, event_id, user_id, lock=True)
-  user = session.get(User, user_id)
-  user_city = user.city if user is not None else None
-  if not permissions.can_vote(event, invite, user_id, user_city):
+  if not permissions.can_vote(event, invite, user_id, _user_city(session, user_id)):
     raise _forbidden("you cannot suggest or vote in this event")
   return event
 
@@ -167,7 +170,7 @@ def _detail(
   return EventDetail(
     **summary.model_dump(),
     is_owner=event.owner_id == user_id,
-    can_vote=permissions.can_vote(event, invite, user_id),
+    can_vote=permissions.can_vote(event, invite, user_id, _user_city(session, user_id)),
     suggestions=suggestions,
   )
 
@@ -249,7 +252,18 @@ def update_event(
 ) -> tuple[EventDetail, list[Event]]:
   event = _load_as_owner(session, event_id, user_id, lock=True)
   was_public = event.visibility == Visibility.PUBLIC
-  event.sqlmodel_update(body.model_dump(exclude_none=True))
+  changes = {
+    field: value
+    for field, value in body.model_dump(exclude_unset=True).items()
+    if value is not None or field in CLEARABLE_FIELDS
+  }
+  starts_at = changes.get("starts_at", event.starts_at)
+  ends_at = changes.get("ends_at", event.ends_at)
+  if starts_at and ends_at and ends_at <= starts_at:
+    raise HTTPException(
+      status.HTTP_422_UNPROCESSABLE_CONTENT, detail="ends_at must be after starts_at"
+    )
+  event.sqlmodel_update(changes)
   became_private = was_public and event.visibility == Visibility.PRIVATE
   if _is_restricted(event):
     repository.delete_votes_of_outsiders(session, event)

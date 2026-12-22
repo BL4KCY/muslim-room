@@ -8,6 +8,7 @@ from sqlmodel import Session, SQLModel, create_engine
 
 from app.app import app
 from app.core.security import create_access_token
+from app.core.session_store import create_session
 from app.modules.playlists.events import get_publisher
 from app.modules.trackvote import service
 from app.modules.trackvote.access import DbAccessChecker
@@ -31,7 +32,7 @@ def publisher(client):
   return fake
 
 
-def make_users(session, names=("alice", "bob", "carol")) -> dict[str, dict]:
+def make_users(session, redis, names=("alice", "bob", "carol")) -> dict[str, dict]:
   result = {}
   for name in names:
     user = User(
@@ -43,14 +44,17 @@ def make_users(session, names=("alice", "bob", "carol")) -> dict[str, dict]:
     )
     session.add(user)
     session.commit()
-    token = create_access_token({"sub": name, "uid": user.id, "scopes": ["me"]})
+    sid, _ = asyncio.run(create_session(redis, user.id))
+    token = create_access_token(
+      {"sub": name, "uid": user.id, "scopes": ["me"], "sid": sid}
+    )
     result[name] = {"id": user.id, "headers": {"Authorization": f"Bearer {token}"}}
   return result
 
 
 @pytest.fixture
-def users(session) -> dict[str, dict]:
-  return make_users(session)
+def users(session, redis) -> dict[str, dict]:
+  return make_users(session, redis)
 
 
 URL = "/api/v1/trackvote"
@@ -352,8 +356,6 @@ def test_db_access_checker(client, users, publisher, engine):
     assert not can("alice", room)
 
 
-
-
 def test_routing_checker_sends_rooms_to_the_right_checker():
   from app.modules.realtime.access import RoutingAccessChecker
 
@@ -370,17 +372,17 @@ def test_routing_checker_sends_rooms_to_the_right_checker():
   assert not asyncio.run(checker.can_view(1, "c:1"))
 
 
-def test_concurrent_votes_keep_one_vote_per_user(tmp_path):
+def test_concurrent_votes_keep_one_vote_per_user(tmp_path, redis):
   """Many users and repeated votes at once: counts must stay exact."""
   engine = create_engine(
     f"sqlite:///{tmp_path / 'race.db'}", connect_args={"timeout": 60}
   )
   SQLModel.metadata.create_all(engine)
   with Session(engine) as session:
-    people = make_users(session, [f"user{i}" for i in range(8)])
+    people = make_users(session, redis, [f"user{i}" for i in range(8)])
     ids = [person["id"] for person in people.values()]
     owner = ids[0]
-    event = service.create_event(session, owner, EventCreate(name="Race"))
+    event = service.create_event(session, owner, EventCreate(title="Race"))
     for surah in (1, 2):
       detail, _ = service.suggest_track(
         session,
@@ -415,3 +417,71 @@ def test_concurrent_votes_keep_one_vote_per_user(tmp_path):
   # Every user voted six times but holds exactly one vote at the end.
   assert sum(s.votes for s in detail.suggestions) == len(ids)
   engine.dispose()
+
+
+DETAILS = {
+  "description": "Weekly session",
+  "starts_at": "2026-12-21T19:00:00Z",
+  "ends_at": "2026-12-21T22:00:00Z",
+  "is_active": False,
+}
+
+
+def test_event_details_round_trip(client, users, publisher):
+  alice = users["alice"]["headers"]
+  body = {"title": "Friday", **DETAILS, "starts_at": "2026-12-21T20:00:00+01:00"}
+  created = client.post(URL, json=body, headers=alice)
+  assert created.status_code == 201, created.text
+  event_id = created.json()["id"]
+  fetched = client.get(f"{URL}/{event_id}", headers=alice).json()
+  listed = client.get(URL, headers=alice).json()[0]
+  for answer in (created.json(), fetched, listed):
+    assert {key: answer[key] for key in DETAILS} == DETAILS
+
+
+def test_event_details_can_be_changed_and_cleared(client, users, publisher):
+  alice = users["alice"]["headers"]
+  event_id = make(client, users)
+  url = f"{URL}/{event_id}"
+  changed = client.patch(url, json=DETAILS, headers=alice).json()
+  assert {key: changed[key] for key in DETAILS} == DETAILS
+
+  # Fields that are not sent stay as they are.
+  renamed = client.patch(url, json={"title": "Sunday"}, headers=alice).json()
+  assert {key: renamed[key] for key in DETAILS} == DETAILS
+
+  cleared = client.patch(url, json=dict.fromkeys(DETAILS), headers=alice).json()
+  assert cleared["description"] is None
+  assert cleared["starts_at"] is None
+  assert cleared["ends_at"] is None
+  assert cleared["is_active"] is False  # not clearable: null is ignored
+
+
+@pytest.mark.parametrize(
+  "dates",
+  [
+    {"starts_at": "2026-12-21T22:00:00Z", "ends_at": "2026-12-21T19:00:00Z"},
+    {"starts_at": "2026-12-21T19:00:00Z", "ends_at": "2026-12-21T19:00:00Z"},
+    {"starts_at": "2026-12-21T19:00:00"},
+    {"starts_at": "0001-01-01T00:00:00+05:00"},
+  ],
+)
+def test_bad_dates_are_refused(client, users, publisher, dates):
+  alice = users["alice"]["headers"]
+  body = {"title": "Friday", **dates}
+  assert client.post(URL, json=body, headers=alice).status_code == 422
+  event_id = make(client, users)
+  response = client.patch(f"{URL}/{event_id}", json=dates, headers=alice)
+  assert response.status_code == 422
+
+
+def test_partial_date_change_is_checked_against_stored_dates(client, users, publisher):
+  alice = users["alice"]["headers"]
+  url = f"{URL}/{make(client, users, **DETAILS)}"
+  for bad in (
+    {"starts_at": "2026-12-21T23:00:00Z"},
+    {"ends_at": "2026-12-21T18:00:00Z"},
+  ):
+    assert client.patch(url, json=bad, headers=alice).status_code == 422
+  unchanged = client.get(url, headers=alice).json()
+  assert {key: unchanged[key] for key in DETAILS} == DETAILS
