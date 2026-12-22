@@ -13,22 +13,17 @@ import {
 } from '../data/recitersCatalog';
 import {
   FREE_WEB_DOWNLOAD_LIMIT,
-  WEB_MOCK_PREMIUM_PLANS,
-  WebPremiumPlanTierId,
-  WebPremiumSubscription,
-  activateWebPremiumMock,
-  cancelWebPremiumMock,
   clearWebCustomAvatar,
   clearWebCustomDisplayName,
   consumeWebDownloadSlot,
+  getWebPlanId,
   getWebPremiumPlanById,
   loadWebCustomAvatar,
   loadWebDownloadCount,
-  loadWebPremiumSubscription,
   processAndSaveWebAvatarFile,
   saveWebCustomDisplayName,
-  subscribeWebPremiumChanges,
 } from '../services/api';
+import { PremiumSection } from './PremiumSection';
 
 export type SettingsSection = 'profile' | 'settings' | 'upgrade' | 'download' | 'recents';
 
@@ -68,18 +63,6 @@ interface SettingsPageProps {
   renderReciterPortrait: (reciter: PopularReciter) => React.ReactNode;
 }
 
-function formatWebSubDate(timestampMs: number | null, lang: Language): string {
-  if (!timestampMs || !Number.isFinite(timestampMs)) return '—';
-  try {
-    return new Date(timestampMs).toLocaleDateString(
-      lang === 'ar' ? 'ar-MA' : 'en-US',
-      { year: 'numeric', month: 'short', day: 'numeric' }
-    );
-  } catch {
-    return new Date(timestampMs).toISOString().slice(0, 10);
-  }
-}
-
 export const SettingsPage: React.FC<SettingsPageProps> = ({
   lang,
   dir,
@@ -110,16 +93,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   const [isReciterDropdownOpen, setIsReciterDropdownOpen] = useState<boolean>(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Structured Premium Upgrade & Quota State (mirrors Mobile App)
-  const [premiumSub, setPremiumSub] = useState<WebPremiumSubscription>(() =>
-    loadWebPremiumSubscription(user.id, user.isPro)
-  );
-  const [selectedTier, setSelectedTier] = useState<WebPremiumPlanTierId>(() => {
-    const initial = loadWebPremiumSubscription(user.id, user.isPro);
-    return initial.planId || 'yearly';
-  });
-  const [justActivatedReceipt, setJustActivatedReceipt] =
-    useState<WebPremiumSubscription | null>(null);
+  // Download quota
   const [downloadCount, setDownloadCount] = useState<number>(() =>
     loadWebDownloadCount(user.id, user.downloadCount)
   );
@@ -143,19 +117,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   }, [user.displayName]);
 
   useEffect(() => {
-    const loaded = loadWebPremiumSubscription(user.id, user.isPro);
-    setPremiumSub(loaded);
-    setSelectedTier(loaded.planId || 'yearly');
     setDownloadCount(loadWebDownloadCount(user.id, user.downloadCount));
-
-    const unsub = subscribeWebPremiumChanges((changedId, nextSub) => {
-      if (changedId === user.id) {
-        setPremiumSub(nextSub);
-      }
-    });
-    return () => {
-      unsub();
-    };
   }, [user.id, user.isPro, user.downloadCount]);
 
   useEffect(() => {
@@ -166,20 +128,20 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   }, [preferredReciterId]);
 
   useEffect(() => {
-    if (section !== 'upgrade') {
-      setJustActivatedReceipt(null);
-    }
     if (section !== 'download') {
       setDownloadBanner(null);
     }
   }, [section]);
 
   const activeItem = SETTINGS_SECTIONS.find((i) => i.key === section);
-  const isPremiumActive =
-    premiumSub.status === 'active' || user.plan === 'premium' || Boolean(user.isPro);
-  const activePlanOption = getWebPremiumPlanById(premiumSub.planId);
-  const selectedPlanOption =
-    getWebPremiumPlanById(selectedTier) || WEB_MOCK_PREMIUM_PLANS[1];
+  const isPremiumActive = Boolean(user.isPro);
+  const activePlanOption = getWebPremiumPlanById(
+    getWebPlanId({
+      isPro: isPremiumActive,
+      startedAt: user.proStartedAt ?? null,
+      endsAt: user.proEndsAt ?? null,
+    })
+  );
   const preferredReciterObj =
     POPULAR_RECITERS.find((r) => r.id === preferredReciterId) || POPULAR_RECITERS[0];
   const hasCustomStoredAvatar = Boolean(loadWebCustomAvatar(user.id));
@@ -268,20 +230,6 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
         ? 'تمت إزالة الصورة المخصصة.'
         : 'Custom profile picture removed.'
     );
-  };
-
-  const handleActivateWebPremium = () => {
-    const updated = activateWebPremiumMock(user.id, selectedTier);
-    setPremiumSub(updated);
-    setJustActivatedReceipt(updated);
-    onUpdateUser?.({ plan: 'premium', isPro: true });
-  };
-
-  const handleCancelWebPremium = () => {
-    const downgraded = cancelWebPremiumMock(user.id);
-    setPremiumSub(downgraded);
-    setJustActivatedReceipt(null);
-    onUpdateUser?.({ plan: 'free', isPro: false });
   };
 
   const handleWebMp3Download = async (dlUrl: string, surahName: string) => {
@@ -751,272 +699,9 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
             </div>
           )}
 
-          {/* ================= 3. UPGRADE (Structured Mock Premium Activation — Same as Mobile App) ================= */}
+          {/* ================= 3. UPGRADE (current subscription + plans) ================= */}
           {section === 'upgrade' && (
-            <div className="space-y-5">
-              {justActivatedReceipt && justActivatedReceipt.status === 'active' ? (
-                <div className="rounded-2xl bg-[#133A30] border border-[#2DD4BF]/30 p-6 text-center space-y-4">
-                  <div className="w-14 h-14 rounded-full bg-[#2DD4BF]/15 text-[#2DD4BF] mx-auto flex items-center justify-center text-2xl font-extrabold">
-                    ✓
-                  </div>
-                  <div>
-                    <h3 className="text-lg font-extrabold text-white">
-                      {lang === 'ar'
-                        ? 'تم تفعيل عضوية Premium بنجاح!'
-                        : 'Premium Activated Successfully!'}
-                    </h3>
-                    <p className="text-sm text-[#A9C2B8] mt-1">
-                      {lang === 'ar'
-                        ? 'يمكنك الآن تحميل عدد غير محدود من التلاوات القرآنية بجميع القراء والروايات.'
-                        : 'You can now download unlimited Quran recitations across all reciters and Riwayat.'}
-                    </p>
-                  </div>
-
-                  <div className="rounded-xl bg-black/30 p-4 text-sm space-y-2.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-[#8A9E96]">
-                        {lang === 'ar' ? 'الباقة المفعلة' : 'Selected Plan'}
-                      </span>
-                      <span className="font-bold text-white">
-                        {activePlanOption
-                          ? lang === 'ar'
-                            ? activePlanOption.titleAr
-                            : activePlanOption.titleEn
-                          : selectedPlanOption.titleEn}
-                      </span>
-                    </div>
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-[#8A9E96]">
-                        {lang === 'ar' ? 'رمز المرجع (تجريبي)' : 'Mock Reference'}
-                      </span>
-                      <span className="font-mono font-bold text-[#F0CE63]">
-                        {justActivatedReceipt.referenceCode || 'QR-MOCK-ACTIVE'}
-                      </span>
-                    </div>
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-[#8A9E96]">
-                        {lang === 'ar' ? 'الصلاحية' : 'Validity'}
-                      </span>
-                      <span className="font-bold text-white">
-                        {justActivatedReceipt.renewsAt === null
-                          ? lang === 'ar'
-                            ? 'مدى الحياة (دائم)'
-                            : 'Lifetime (Never expires)'
-                          : lang === 'ar'
-                            ? `صالح حتى ${formatWebSubDate(justActivatedReceipt.renewsAt, lang)}`
-                            : `Valid until ${formatWebSubDate(justActivatedReceipt.renewsAt, lang)}`}
-                      </span>
-                    </div>
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-[#8A9E96]">
-                        {lang === 'ar' ? 'وضع الفوترة' : 'Billing Mode'}
-                      </span>
-                      <span className="font-bold text-[#2DD4BF]">
-                        {lang === 'ar'
-                          ? 'تفعيل تجريبي (0$ بدون دفع)'
-                          : 'Mock Activation ($0 Charged)'}
-                      </span>
-                    </div>
-                  </div>
-
-                  <div className="flex flex-col sm:flex-row gap-2.5 pt-1">
-                    <button
-                      type="button"
-                      onClick={() => onSectionChange('download')}
-                      className="flex-1 py-3 rounded-xl bg-[#D4AF37] hover:bg-[#F0CE63] text-[#061713] font-bold text-sm transition cursor-pointer"
-                    >
-                      {lang === 'ar'
-                        ? 'الانتقال لتحميل السور'
-                        : 'Continue to Surah Downloads'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setJustActivatedReceipt(null)}
-                      className="px-4 py-3 rounded-xl bg-white/10 hover:bg-white/15 text-sm font-semibold text-[#C9D6D0] transition cursor-pointer"
-                    >
-                      {lang === 'ar' ? 'إدارة الاشتراك' : 'Manage Plan'}
-                    </button>
-                  </div>
-                </div>
-              ) : (
-                <>
-                  {/* Active Subscription Summary Banner */}
-                  {isPremiumActive && (
-                    <div className="rounded-2xl bg-[#2DD4BF]/10 border border-[#2DD4BF]/25 p-4 space-y-1.5">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="inline-flex items-center gap-1.5 text-xs font-bold px-2.5 py-0.5 rounded-full bg-[#2DD4BF]/20 text-[#2DD4BF]">
-                          ✓ {lang === 'ar' ? 'مفعل • غير محدود' : 'ACTIVE • UNLIMITED'}
-                        </span>
-                        {premiumSub.referenceCode && (
-                          <span className="font-mono text-xs text-[#9CB2A9]">
-                            {premiumSub.referenceCode}
-                          </span>
-                        )}
-                      </div>
-                      <div className="text-base font-extrabold text-white">
-                        {activePlanOption
-                          ? lang === 'ar'
-                            ? activePlanOption.titleAr
-                            : activePlanOption.titleEn
-                          : lang === 'ar'
-                            ? 'عضوية Premium'
-                            : 'Premium Membership'}
-                      </div>
-                      <div className="text-xs text-[#A9C2B8]">
-                        {premiumSub.renewsAt === null
-                          ? lang === 'ar'
-                            ? 'صلاحية دائمة • جميع السور الـ ١١٤ متاحة للتحميل بدون حدود'
-                            : 'Lifetime validity • All 114 Surahs unlocked for download'
-                          : lang === 'ar'
-                            ? `صالح حتى ${formatWebSubDate(premiumSub.renewsAt, lang)} • التلاوات المحملة: ${downloadCount}`
-                            : `Valid through ${formatWebSubDate(premiumSub.renewsAt, lang)} • Downloads used: ${downloadCount}`}
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Plan Tier Cards (`Monthly`, `Annual`, `Lifetime`) */}
-                  <div className="space-y-2.5">
-                    <div className="text-sm font-bold text-[#C9D6D0]">
-                      {isPremiumActive
-                        ? lang === 'ar'
-                          ? 'تغيير باقة الاشتراك التجريبية'
-                          : 'Switch Mock Subscription Tier'
-                        : lang === 'ar'
-                          ? 'اختر باقة Muslim Room Premium'
-                          : 'Choose Your Muslim Room Premium Plan'}
-                    </div>
-
-                    {WEB_MOCK_PREMIUM_PLANS.map((plan) => {
-                      const isSelected = selectedTier === plan.id;
-                      const isCurrentTier =
-                        isPremiumActive && premiumSub.planId === plan.id;
-                      const badge = lang === 'ar' ? plan.badgeAr : plan.badgeEn;
-
-                      return (
-                        <button
-                          key={plan.id}
-                          type="button"
-                          onClick={() => setSelectedTier(plan.id)}
-                          className={`w-full text-start rounded-2xl p-4 border transition cursor-pointer ${
-                            isSelected
-                              ? 'bg-[#164236] border-[#D4AF37]'
-                              : 'bg-black/25 border-white/10 hover:bg-black/35'
-                          }`}
-                        >
-                          {badge && (
-                            <div className="flex items-center justify-between gap-2 mb-2">
-                              <span className="text-[11px] font-extrabold px-2.5 py-0.5 rounded-md bg-[#D4AF37]/20 text-[#F0CE63]">
-                                {badge}
-                              </span>
-                              {isCurrentTier && (
-                                <span className="text-xs font-bold text-[#2DD4BF]">
-                                  {lang === 'ar' ? 'باقتك الحالية' : 'Current'}
-                                </span>
-                              )}
-                            </div>
-                          )}
-
-                          <div className="flex items-center justify-between gap-4">
-                            <div className="flex items-start gap-3 min-w-0">
-                              <span
-                                className={`mt-1 w-4 h-4 rounded-full border-2 flex items-center justify-center shrink-0 ${
-                                  isSelected ? 'border-[#F0CE63]' : 'border-[#6B8E7C]'
-                                }`}
-                              >
-                                {isSelected && (
-                                  <span className="w-2 h-2 rounded-full bg-[#F0CE63]" />
-                                )}
-                              </span>
-                              <div className="min-w-0">
-                                <div className="font-bold text-white">
-                                  {lang === 'ar' ? plan.titleAr : plan.titleEn}
-                                </div>
-                                <div className="text-xs text-[#9CB2A9] mt-0.5">
-                                  {lang === 'ar'
-                                    ? plan.descriptionAr
-                                    : plan.descriptionEn}
-                                </div>
-                              </div>
-                            </div>
-
-                            <div className="text-end shrink-0">
-                              <div className="text-lg font-extrabold text-[#F0CE63]">
-                                {lang === 'ar' ? plan.priceAr : plan.priceEn}
-                              </div>
-                              <div className="text-xs text-[#9CB2A9]">
-                                {lang === 'ar' ? plan.periodAr : plan.periodEn}
-                              </div>
-                            </div>
-                          </div>
-                        </button>
-                      );
-                    })}
-                  </div>
-
-                  {/* Perks List */}
-                  <div className="rounded-2xl bg-[#133A30]/70 p-4 space-y-2 text-sm text-[#E2ECE8]">
-                    {(lang === 'ar'
-                      ? [
-                          'تحميل غير محدود لجميع سور القرآن الكريم (١١٤ سورة MP3)',
-                          'جميع القراء بروايتي حفص عن عاصم وورش عن نافع',
-                          'نفس تجربة الاشتراك المميز المتوفرة في تطبيق الجوال',
-                          'تفعيل تجريبي فوري بدون بطاقة بنكية أو بوابة دفع',
-                        ]
-                      : [
-                          'Unlimited Quran MP3 downloads across all 114 Surahs',
-                          'Every reciter in both Hafs & Warsh Riwayat',
-                          'Matches the Mobile App Premium subscription tiers',
-                          'Instant structured mock activation — no payment card required',
-                        ]
-                    ).map((perk) => (
-                      <div key={perk} className="flex items-center gap-2.5">
-                        <span className="text-[#2DD4BF] font-bold">✓</span>
-                        <span>{perk}</span>
-                      </div>
-                    ))}
-                  </div>
-
-                  {/* Mock Activation Notice */}
-                  <div className="rounded-xl bg-white/5 px-3.5 py-2.5 text-xs text-[#9DB5AC]">
-                    {lang === 'ar'
-                      ? 'وضع التفعيل التجريبي (Mock Data): الخادم لا يتطلب دفعاً حقيقياً حالياً. التفعيل يفتح صلاحيات التحميل غير المحدود فوراً بتكلفة 0$.'
-                      : 'Mock Activation Mode: The backend does not require payment processing. Activating unlocks unlimited Quran downloads immediately at $0.'}
-                  </div>
-
-                  {/* Activate / Switch Button */}
-                  <button
-                    type="button"
-                    disabled={isPremiumActive && premiumSub.planId === selectedTier}
-                    onClick={handleActivateWebPremium}
-                    className="w-full py-3 rounded-xl bg-[#D4AF37] hover:bg-[#F0CE63] text-[#061713] font-extrabold text-sm transition cursor-pointer disabled:opacity-55 disabled:cursor-not-allowed"
-                  >
-                    {isPremiumActive
-                      ? premiumSub.planId === selectedTier
-                        ? lang === 'ar'
-                          ? 'هذه الباقة مفعلة حالياً'
-                          : 'Current Plan Active'
-                        : lang === 'ar'
-                          ? `التبديل إلى ${selectedPlanOption.titleAr}`
-                          : `Switch to ${selectedPlanOption.titleEn}`
-                      : lang === 'ar'
-                        ? `تفعيل ${selectedPlanOption.titleAr} (تجريبي)`
-                        : `Activate ${selectedPlanOption.titleEn} (Mock)`}
-                  </button>
-
-                  {isPremiumActive && premiumSub.source !== 'backend' && (
-                    <button
-                      type="button"
-                      onClick={handleCancelWebPremium}
-                      className="w-full py-2 text-xs font-semibold text-[#F87171] hover:text-red-300 transition cursor-pointer"
-                    >
-                      {lang === 'ar'
-                        ? 'إلغاء الاشتراك التجريبي والعودة للخطة المجانية'
-                        : 'Cancel Mock Subscription (Revert to Free Plan)'}
-                    </button>
-                  )}
-                </>
-              )}
-            </div>
+            <PremiumSection lang={lang} user={user} onUpdateUser={onUpdateUser} />
           )}
 
           {/* ================= 4. DOWNLOAD (Enforces 3-Surah Free Limit / Unlimited Premium) ================= */}

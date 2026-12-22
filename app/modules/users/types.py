@@ -39,3 +39,9 @@ class City(StrEnum):
   SIDI_BIBI = "Sidi_Bibi"
   KHMISSATE = "Khmissate"
   GLOBAL = "Global"
+
+
+class ProPlan(StrEnum):
+  MONTHLY = "monthly"
+  YEARLY = "yearly"
+  LIFETIME = "lifetime"

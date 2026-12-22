@@ -23,6 +23,10 @@ class UserBase(SQLModel):
 
   is_pro: bool = False
 
+  pro_started_at: datetime | None = None
+
+  pro_ends_at: datetime | None = None
+
   download_count: int = 0
 
   join_method: JoinMethod
@@ -30,6 +34,18 @@ class UserBase(SQLModel):
 
 class User(UserBase, table=True):
   id: int | None = Field(None, primary_key=True)
+
+  @property
+  def has_active_pro(self) -> bool:
+    """Pro and not expired. No end date means lifetime."""
+    if not self.is_pro:
+      return False
+    if self.pro_ends_at is None:
+      return True
+    ends_at = self.pro_ends_at
+    if ends_at.tzinfo is None:  # SQLite hands back naive datetimes
+      ends_at = ends_at.replace(tzinfo=UTC)
+    return ends_at > datetime.now(UTC)
 
   city: City = Field(default=City.GLOBAL, index=True)
 

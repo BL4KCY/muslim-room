@@ -263,7 +263,7 @@ export const CommunityScreen: React.FC<CommunityScreenProps> = ({
     (detail: ApiVoteEventDetail, resetManage = false) => {
       setActiveEvent(detail);
       syncSummaryFromDetail(detail);
-      setEditRoomName(detail.name);
+      setEditRoomName(detail.title);
       setEditVisibility(detail.visibility);
       setEditLicense(detail.vote_license);
       if (resetManage) {
@@ -657,7 +657,7 @@ export const CommunityScreen: React.FC<CommunityScreenProps> = ({
       }
 
       if (!q) return true;
-      if (normalizeQuranSearchText(ev.name).includes(q)) return true;
+      if (normalizeQuranSearchText(ev.title).includes(q)) return true;
 
       if (ev.now_playing) {
         const np = resolveMobileTrackRef(
@@ -727,7 +727,7 @@ export const CommunityScreen: React.FC<CommunityScreenProps> = ({
     setIsCreatingRoom(true);
     try {
       let detail = await createVoteEventMobile({
-        name: cleanName.slice(0, 100),
+        title: cleanName.slice(0, 100),
         visibility: newRoomVisibility,
         vote_license: newRoomLicense,
         ...(useBeacon
@@ -936,7 +936,7 @@ export const CommunityScreen: React.FC<CommunityScreenProps> = ({
     setIsMutatingRoom(true);
     try {
       const detail = await updateVoteEventMobile(activeEvent.id, {
-        name: cleanName,
+        title: cleanName,
         visibility: editVisibility,
         vote_license: editLicense,
       });
@@ -1245,7 +1245,7 @@ export const CommunityScreen: React.FC<CommunityScreenProps> = ({
                         { fontFamily: FONTS.tajawal },
                       ]}
                     >
-                      {featuredEvent.name}
+                      {featuredEvent.title}
                     </Text>
 
                     <Text style={styles.featuredHost}>
@@ -1392,7 +1392,7 @@ export const CommunityScreen: React.FC<CommunityScreenProps> = ({
                             ]}
                             numberOfLines={1}
                           >
-                            {ev.name}
+                            {ev.title}
                           </Text>
 
                           <Text style={styles.roomNextInQueue} numberOfLines={1}>
@@ -1520,7 +1520,7 @@ export const CommunityScreen: React.FC<CommunityScreenProps> = ({
                       ]}
                       numberOfLines={2}
                     >
-                      {activeEvent.name}
+                      {activeEvent.title}
                     </Text>
 
                     <Text style={styles.activeRoomHost}>

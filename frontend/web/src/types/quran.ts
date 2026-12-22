@@ -8,5 +8,7 @@ export interface UserProfile {
   avatarUrl?: string | null;
   plan?: PlanTier;
   isPro?: boolean;
+  proStartedAt?: number | null;
+  proEndsAt?: number | null;
   downloadCount?: number;
 }
