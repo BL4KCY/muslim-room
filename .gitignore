@@ -28,3 +28,8 @@ skills-lock.json
 AGENTS.md
 TASKS.md
 en.subject.pdf
+# Generated native project (expo prebuild)
+frontend/mobile/android/
+
+# Local databases
+*.db

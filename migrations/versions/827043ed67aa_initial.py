@@ -230,4 +230,5 @@ def downgrade() -> None:
   op.drop_index(op.f("ix_user_username"), table_name="user")
   op.drop_index(op.f("ix_user_email"), table_name="user")
   op.drop_table("user")
+  op.execute("DROP TYPE IF EXISTS joinmethod")
   # ### end Alembic commands ###

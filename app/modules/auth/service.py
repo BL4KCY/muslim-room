@@ -48,7 +48,7 @@ def issue_access_token(user: User, sid: str) -> Token:
         "sub": user.username,
         "uid": user.id,
         "scopes": ["me"],
-        "plan": "premium" if user.is_pro else "free",
+        "plan": "premium" if user.has_active_pro else "free",
         "sid": sid,
         "jti": secrets.token_urlsafe(16),
       },

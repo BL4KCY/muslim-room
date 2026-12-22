@@ -21,6 +21,6 @@ def test_upgrade_creates_enum_type():
 
 
 def test_downgrade_drops_enum_type():
-  sql = alembic_sql("downgrade", "cc233247e582:base")
+  sql = alembic_sql("downgrade", "827043ed67aa:base")
   assert 'DROP TABLE "user"' in sql
   assert "DROP TYPE IF EXISTS joinmethod" in sql

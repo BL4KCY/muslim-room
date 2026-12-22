@@ -1,6 +1,8 @@
-from pydantic import BaseModel, ConfigDict, EmailStr, Field
+from datetime import datetime
 
-from app.modules.users.types import City, FullName, JoinMethod, Username
+from pydantic import AliasChoices, BaseModel, ConfigDict, EmailStr, Field
+
+from app.modules.users.types import City, FullName, JoinMethod, ProPlan, Username
 
 
 class UserBase(BaseModel):
@@ -58,8 +60,19 @@ class UserUpdate(BaseModel):
 
 class UserResponse(UserBase):
   id: int
-  is_pro: bool = False
+  # Reports whether pro is active now, not the raw column.
+  is_pro: bool = Field(False, validation_alias=AliasChoices("has_active_pro", "is_pro"))
+  pro_started_at: datetime | None = None
+  pro_ends_at: datetime | None = None
   download_count: int = 0
+
+
+class ProActivation(BaseModel):
+  model_config = ConfigDict(
+    extra="forbid", json_schema_extra={"examples": [{"plan": "monthly"}]}
+  )
+
+  plan: ProPlan
 
 
 class UserRegistrationResponse(BaseModel):
