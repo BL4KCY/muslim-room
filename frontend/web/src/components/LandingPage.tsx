@@ -64,6 +64,16 @@ import {
   updateWebVoteEvent,
   voteWebSuggestion,
 } from '../services/api';
+import {
+  EMPTY_PLACE_TIME,
+  MajlisPlaceTime,
+  MajlisPlaceTimeBadges,
+  MajlisPlaceTimeFields,
+  MyCityPicker,
+  fromLocalInput,
+  placeTimeError,
+  toLocalInput,
+} from './MajlisSchedule';
 import { SettingsPage, SettingsSection, SETTINGS_SECTIONS } from './SettingsPage';
 import { createPortal } from 'react-dom';
 import { PRIVACY_POLICY } from '../content/privacy';
@@ -328,6 +338,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   // Create Majlis Room modal state
   const [isCreateVoteRoomOpen, setIsCreateVoteRoomOpen] = useState(false);
   const [newVoteRoomName, setNewVoteRoomName] = useState('');
+  const [newVotePlaceTime, setNewVotePlaceTime] =
+    useState<MajlisPlaceTime>(EMPTY_PLACE_TIME);
+  const [editVotePlaceTime, setEditVotePlaceTime] =
+    useState<MajlisPlaceTime>(EMPTY_PLACE_TIME);
   const [newVoteVisibility, setNewVoteVisibility] =
     useState<WebVoteVisibility>('public');
   const [newVoteLicense, setNewVoteLicense] =
@@ -574,7 +588,12 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         if (!exists) return [detail, ...prev];
         return prev.map((item) => (item.id === detail.id ? detail : item));
       });
-      setEditVoteName(detail.name);
+      setEditVoteName(detail.title);
+      setEditVotePlaceTime({
+        city: detail.city,
+        startsAt: toLocalInput(detail.starts_at),
+        endsAt: toLocalInput(detail.ends_at),
+      });
       setEditVoteVisibility(detail.visibility);
       setEditVoteLicense(detail.vote_license);
       if (resetManage) {
@@ -880,11 +899,19 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       .replace(/[\u0000-\u001F\u007F]/g, '')
       .trim();
     if (!cleanName) return;
+    const timeError = placeTimeError(newVotePlaceTime, lang);
+    if (timeError) {
+      showWebToast(timeError);
+      return;
+    }
 
     setIsCreatingVoteRoom(true);
     try {
       let detail = await createWebVoteEvent({
-        name: cleanName.slice(0, 100),
+        title: cleanName.slice(0, 100),
+        city: newVotePlaceTime.city,
+        starts_at: fromLocalInput(newVotePlaceTime.startsAt),
+        ends_at: fromLocalInput(newVotePlaceTime.endsAt),
         visibility: newVoteVisibility,
         vote_license: newVoteLicense,
       });
@@ -908,6 +935,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
       setIsCreateVoteRoomOpen(false);
       setNewVoteRoomName('');
+      setNewVotePlaceTime(EMPTY_PLACE_TIME);
       await loadVoteEventsFromBackend(true);
       if (audioRef.current) {
         audioRef.current.pause();
@@ -1064,10 +1092,18 @@ export const LandingPage: React.FC<LandingPageProps> = ({
     }
     const cleanName = editVoteName.replace(/[\u0000-\u001F\u007F]/g, '').trim();
     if (!cleanName) return;
+    const timeError = placeTimeError(editVotePlaceTime, lang);
+    if (timeError) {
+      showWebToast(timeError);
+      return;
+    }
     setIsMutatingVoteRoom(true);
     try {
       const detail = await updateWebVoteEvent(activeVoteEvent.id, {
-        name: cleanName,
+        title: cleanName,
+        city: editVotePlaceTime.city,
+        starts_at: fromLocalInput(editVotePlaceTime.startsAt),
+        ends_at: fromLocalInput(editVotePlaceTime.endsAt),
         visibility: editVoteVisibility,
         vote_license: editVoteLicense,
       });
@@ -1838,7 +1874,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   const matchedRooms =
     normalizedQuery && user
       ? voteEvents.filter((r) =>
-          r.name.toLowerCase().includes(normalizedQuery)
+          r.title.toLowerCase().includes(normalizedQuery)
         )
       : [];
   const hasSearchResults =
@@ -1917,7 +1953,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
       {/* Modern Cream/Ivory Topbar — Fixed to Window Viewport */}
       <header className="fixed top-0 left-0 right-0 z-40 w-full px-4 sm:px-8 py-3.5 backdrop-blur-md bg-[#FAF7EE]/95 border-b border-[#061713]/10 shadow-sm transition-all">
-        <div className="max-w-7xl mx-auto flex items-center justify-between gap-3 sm:gap-6">
+        <div className=" max-w-7xl mx-auto flex items-center justify-between gap-3 sm:gap-6">
           {/* Brand */}
           <a
             href="#top"
@@ -2061,7 +2097,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                           }}
                         >
                           <div>
-                            <div className="text-sm font-bold text-[#061713]">{room.name}</div>
+                            <div className="text-sm font-bold text-[#061713]">{room.title}</div>
                             <div className="text-xs text-[#061713]/65">
                               {room.visibility === 'private'
                                 ? lang === 'ar'
@@ -2403,7 +2439,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                       }}
                     >
                       <div>
-                        <div className="text-sm font-bold">{room.name}</div>
+                        <div className="text-sm font-bold">{room.title}</div>
                         <div className="text-xs text-white/60">
                           {room.visibility === 'private'
                             ? lang === 'ar' ? 'مجلس خاص' : 'Private Majlis'
@@ -3162,25 +3198,35 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               {t.activeRoomsTitle}
             </h2>
 
-            <button
-              type="button"
-              onClick={() => {
-                if (!user) {
-                  requireAuthForFeature('community');
-                  return;
-                }
-                setNewVoteRoomName('');
-                setNewVoteVisibility('public');
-                setNewVoteLicense('everyone');
-                setIsCreateVoteRoomOpen(true);
-              }}
-              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-[#D4AF37] hover:bg-[#F0CE63] text-[#061713] font-bold text-xs sm:text-sm shadow-md transition cursor-pointer"
-            >
-              <span>+</span>
-              <span>
-                {lang === 'ar' ? 'إنشاء مجلس استماع' : 'Create Majlis Room'}
-              </span>
-            </button>
+            <div className="flex items-center gap-3 flex-wrap">
+              {user && (
+                <MyCityPicker
+                  lang={lang}
+                  onChanged={() => void loadVoteEventsFromBackend(true)}
+                  onError={showWebToast}
+                />
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  if (!user) {
+                    requireAuthForFeature('community');
+                    return;
+                  }
+                  setNewVoteRoomName('');
+                  setNewVoteVisibility('public');
+                  setNewVoteLicense('everyone');
+                  setNewVotePlaceTime(EMPTY_PLACE_TIME);
+                  setIsCreateVoteRoomOpen(true);
+                }}
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-[#D4AF37] hover:bg-[#F0CE63] text-[#061713] font-bold text-xs sm:text-sm shadow-md transition cursor-pointer"
+              >
+                <span>+</span>
+                <span>
+                  {lang === 'ar' ? 'إنشاء مجلس استماع' : 'Create Majlis Room'}
+                </span>
+              </button>
+            </div>
           </div>
 
           {!user ? (
@@ -3282,8 +3328,16 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                         </div>
                       </div>
                       <h3 className="text-lg font-bold text-white mb-1.5 break-words">
-                        {room.name}
+                        {room.title}
                       </h3>
+                      <div className="mb-2">
+                        <MajlisPlaceTimeBadges
+                          lang={lang}
+                          city={room.city}
+                          startsAt={room.starts_at}
+                          endsAt={room.ends_at}
+                        />
+                      </div>
                       <p className="text-xs text-[#9cb2a9] leading-relaxed mb-6">
                         {subtitleText}
                       </p>
@@ -4354,6 +4408,12 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 />
               </div>
 
+              <MajlisPlaceTimeFields
+                lang={lang}
+                value={newVotePlaceTime}
+                onChange={setNewVotePlaceTime}
+              />
+
               <div>
                 <span className="block text-xs font-bold text-[#EEECE4] mb-1.5">
                   {lang === 'ar' ? 'الخصوصية' : 'Visibility'}
@@ -4570,8 +4630,16 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                       </span>
                     </div>
                     <h2 className="text-2xl font-extrabold text-white truncate">
-                      {activeVoteEvent.name}
+                      {activeVoteEvent.title}
                     </h2>
+                    <div className="mt-1.5">
+                      <MajlisPlaceTimeBadges
+                        lang={lang}
+                        city={activeVoteEvent.city}
+                        startsAt={activeVoteEvent.starts_at}
+                        endsAt={activeVoteEvent.ends_at}
+                      />
+                    </div>
                     <p className="text-xs text-[#9cb2a9] mt-1">
                       {activeVoteEvent.member_count}{' '}
                       {lang === 'ar' ? 'أعضاء في المجلس' : 'members'} •{' '}
@@ -4669,6 +4737,11 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                         value={editVoteName}
                         onChange={(e) => setEditVoteName(e.target.value)}
                         className="w-full h-9 rounded-xl bg-[#0D2B23] border border-white/15 px-3 text-xs text-white focus:outline-none"
+                      />
+                      <MajlisPlaceTimeFields
+                        lang={lang}
+                        value={editVotePlaceTime}
+                        onChange={setEditVotePlaceTime}
                       />
                       <div className="grid grid-cols-2 gap-2">
                         <button

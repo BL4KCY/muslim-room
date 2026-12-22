@@ -8,12 +8,12 @@ import { Language } from '../i18n/translations';
 import {
   WebCurrentUser,
   completeWebGoogleCallbackFromUrl,
-  isWebUserPremium,
   loadWebCustomAvatar,
   loadWebCustomDisplayName,
   loadWebDownloadCount,
   logoutWebSession,
   maskEmailAddress,
+  toWebSubscription,
   restoreWebSession,
 } from '../services/api';
 
@@ -26,10 +26,7 @@ function buildHydratedWebProfile(apiUser: WebCurrentUser): UserProfile {
     apiUser.picture_url.startsWith('https://')
       ? apiUser.picture_url
       : null;
-  const backendPro = Boolean(
-    apiUser.is_pro || apiUser.plan === 'pro' || apiUser.plan === 'premium'
-  );
-  const premiumActive = isWebUserPremium(uid, backendPro);
+  const sub = toWebSubscription(apiUser);
   const dlCount = loadWebDownloadCount(uid, apiUser.download_count);
 
   return {
@@ -38,8 +35,10 @@ function buildHydratedWebProfile(apiUser: WebCurrentUser): UserProfile {
     accountUsername: apiUser.username,
     maskedEmail: maskEmailAddress(apiUser.email),
     avatarUrl: customAvatar || backendAvatar,
-    isPro: backendPro || premiumActive,
-    plan: premiumActive ? 'premium' : 'free',
+    isPro: sub.isPro,
+    plan: sub.isPro ? 'premium' : 'free',
+    proStartedAt: sub.startedAt,
+    proEndsAt: sub.endsAt,
     downloadCount: dlCount,
   };
 }

@@ -4,12 +4,12 @@ import React, { useState } from 'react';
 import {
   VERIFICATION_CODE_LENGTH,
   getWebGoogleAuthStartUrl,
-  isWebUserPremium,
   loadWebCustomAvatar,
   loadWebCustomDisplayName,
   loadWebDownloadCount,
   loginWithPasswordWeb,
   maskEmailAddress,
+  toWebSubscription,
   registerWebAccount,
   validatePasswordStrength,
   verifyEmailCodeWeb,
@@ -63,12 +63,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
       currentUser.picture_url.startsWith('https://')
         ? currentUser.picture_url
         : null;
-    const backendPro = Boolean(
-      currentUser.is_pro ||
-        currentUser.plan === 'pro' ||
-        currentUser.plan === 'premium'
-    );
-    const premiumActive = isWebUserPremium(uid, backendPro);
+    const sub = toWebSubscription(currentUser);
     const dlCount = loadWebDownloadCount(uid, currentUser.download_count);
 
     onAuthenticated({
@@ -77,8 +72,10 @@ export const AuthPage: React.FC<AuthPageProps> = ({
       accountUsername: currentUser.username,
       maskedEmail: maskEmailAddress(currentUser.email),
       avatarUrl: customAvatar || backendAvatar,
-      isPro: backendPro || premiumActive,
-      plan: premiumActive ? 'premium' : 'free',
+      isPro: sub.isPro,
+      plan: sub.isPro ? 'premium' : 'free',
+      proStartedAt: sub.startedAt,
+      proEndsAt: sub.endsAt,
       downloadCount: dlCount,
     });
   };
@@ -215,221 +212,9 @@ export const AuthPage: React.FC<AuthPageProps> = ({
 
   return (
     <div
-      className="min-h-screen w-full flex flex-col items-center justify-center relative overflow-hidden p-6 bg-[#061713] font-tajawal text-ivory"
+      className="min-h-screen w-full flex flex-col items-center justify-center relative overflow-hidden p-6 bg-gradient-to-b from-[#113D30] via-[#09241C] to-[#04120E] font-tajawal text-ivory"
       dir={t.dir}
     >
-      {/* Authentic Moroccan Poly-Lobed (Muqarnas / Lambrequin) Mihrab & Gebs Stucco Carvings */}
-      <div className="fixed inset-0 z-0 pointer-events-none" aria-hidden="true">
-        <svg
-          className="w-full h-full block"
-          viewBox="0 0 1920 1080"
-          preserveAspectRatio="xMidYMid slice"
-          fill="none"
-          xmlns="http://www.w3.org/2000/svg"
-        >
-          <defs>
-            {/* 1. Intricate Vertical Moroccan Tawriq (Floral Arabesque) Pillar Border */}
-            <pattern
-              id="moroccan-tawriq-border"
-              x="0"
-              y="0"
-              width="76"
-              height="110"
-              patternUnits="userSpaceOnUse"
-            >
-              <rect
-                x="4"
-                y="0"
-                width="68"
-                height="110"
-                fill="#061612"
-                stroke="#D4AF37"
-                strokeOpacity="0.48"
-                strokeWidth="1.5"
-              />
-              <rect
-                x="10"
-                y="0"
-                width="56"
-                height="110"
-                stroke="#D4AF37"
-                strokeOpacity="0.25"
-                strokeWidth="1"
-              />
-              <path
-                d="M38 6
-                   C56 16, 62 36, 48 52
-                   C58 62, 60 82, 38 104
-                   C16 82, 18 62, 28 52
-                   C14 36, 20 16, 38 6 Z"
-                stroke="#F0CE63"
-                strokeOpacity="0.65"
-                strokeWidth="1.6"
-                fill="#D4AF37"
-                fillOpacity="0.1"
-              />
-              <path
-                d="M38 22 C48 32, 48 46, 38 55 C28 46, 28 32, 38 22 Z"
-                fill="#E5C158"
-                fillOpacity="0.35"
-              />
-              <path
-                d="M22 55 C28 48, 48 48, 54 55 C48 62, 28 62, 22 55 Z"
-                stroke="#F0CE63"
-                strokeOpacity="0.6"
-                strokeWidth="1.2"
-              />
-              <circle
-                cx="38"
-                cy="80"
-                r="5"
-                stroke="#F0CE63"
-                strokeOpacity="0.65"
-                strokeWidth="1.3"
-              />
-            </pattern>
-
-            {/* Corner Quarter-Shamsa Medallion for Bottom Left & Right */}
-            <g id="corner-moroccan-medallion">
-              <path
-                d="M 0 -310
-                   C 45 -308, 75 -285, 92 -255
-                   C 130 -258, 162 -232, 172 -195
-                   C 210 -190, 238 -162, 245 -122
-                   C 280 -108, 305 -72, 310 0
-                   L 0 0 Z"
-                fill="#071B15"
-                stroke="url(#gold-arch-stroke)"
-                strokeWidth="2.4"
-              />
-              <path
-                d="M 0 -278
-                   C 38 -275, 65 -255, 80 -228
-                   C 114 -230, 142 -208, 150 -174
-                   C 184 -168, 210 -142, 216 -108
-                   C 248 -95, 272 -62, 276 0"
-                stroke="#E5C158"
-                strokeOpacity="0.55"
-                strokeWidth="1.4"
-              />
-              {[15, 35, 55, 75].map((deg) => (
-                <path
-                  key={deg}
-                  d="M 0 0 C 25 -85, 35 -180, 0 -255 C -35 -180, -25 -85, 0 0 Z"
-                  transform={`rotate(${deg})`}
-                  stroke="#F0CE63"
-                  strokeOpacity="0.45"
-                  strokeWidth="1.3"
-                  fill="#D4AF37"
-                  fillOpacity="0.08"
-                />
-              ))}
-            </g>
-
-            {/* Sanctuary Center Emerald-Teal Glow */}
-            <radialGradient id="sanctuary-center-glow" cx="50%" cy="22%" r="60%">
-              <stop offset="0%" stopColor="#1B5E4B" stopOpacity="0.68" />
-              <stop offset="48%" stopColor="#0B2B22" stopOpacity="0.9" />
-              <stop offset="100%" stopColor="#04110D" stopOpacity="1" />
-            </radialGradient>
-
-            {/* Warm Golden Bottom Ambient Glow */}
-            <radialGradient id="bottom-gold-glow" cx="72%" cy="92%" r="42%">
-              <stop offset="0%" stopColor="#D4AF37" stopOpacity="0.24" />
-              <stop offset="100%" stopColor="#05120E" stopOpacity="0" />
-            </radialGradient>
-
-            {/* Metallic Gold Gradient for the Mihrab Arch Outline */}
-            <linearGradient id="gold-arch-stroke" x1="0%" y1="0%" x2="100%" y2="100%">
-              <stop offset="0%" stopColor="#FFE89E" />
-              <stop offset="50%" stopColor="#D4AF37" />
-              <stop offset="100%" stopColor="#9A781C" />
-            </linearGradient>
-          </defs>
-
-          <rect width="1920" height="1080" fill="#061713" />
-
-          {/* Left & Right Vertical Carved Moroccan Tawriq Borders */}
-          <rect x="18" y="0" width="76" height="1080" fill="url(#moroccan-tawriq-border)" />
-          <rect x="1826" y="0" width="76" height="1080" fill="url(#moroccan-tawriq-border)" />
-
-          {/* Authentic Moroccan Poly-Lobed Mihrab Arch */}
-          <path
-            d="M 380 1080
-               L 380 655
-               C 340 605, 345 520, 415 480
-               L 432 472
-               C 385 415, 405 320, 480 285
-               L 496 277
-               C 462 215, 495 125, 572 98
-               L 588 92
-               C 568 42, 602 8, 665 0
-               L 1255 0
-               C 1318 8, 1352 42, 1332 92
-               L 1348 98
-               C 1425 125, 1458 215, 1424 277
-               L 1440 285
-               C 1515 320, 1535 415, 1488 472
-               L 1505 480
-               C 1575 520, 1580 605, 1540 655
-               L 1540 1080 Z"
-            fill="url(#sanctuary-center-glow)"
-            stroke="url(#gold-arch-stroke)"
-            strokeWidth="3.5"
-            strokeLinejoin="round"
-          />
-
-          {/* Inner Double-Rim Contour */}
-          <path
-            d="M 402 1080
-               L 402 660
-               C 365 612, 370 532, 435 494
-               L 450 486
-               C 408 430, 426 338, 498 304
-               L 514 296
-               C 482 235, 514 148, 588 120
-               L 604 114
-               C 586 64, 618 26, 678 16
-               L 1242 16
-               C 1302 26, 1334 64, 1316 114
-               L 1332 120
-               C 1406 148, 1438 235, 1406 296
-               L 1422 304
-               C 1494 338, 1512 430, 1470 486
-               L 1485 494
-               C 1550 532, 1555 612, 1518 660
-               L 1518 1080"
-            stroke="#E5C158"
-            strokeOpacity="0.42"
-            strokeWidth="1.5"
-            strokeLinejoin="round"
-          />
-
-          <g
-            stroke="#E5C158"
-            strokeOpacity="0.45"
-            strokeWidth="1.3"
-            fill="#D4AF37"
-            fillOpacity="0.12"
-          >
-            <circle cx="422" cy="476" r="6" />
-            <circle cx="488" cy="281" r="6" />
-            <circle cx="580" cy="95" r="6" />
-            <circle cx="1498" cy="476" r="6" />
-            <circle cx="1432" cy="281" r="6" />
-            <circle cx="1340" cy="95" r="6" />
-          </g>
-
-          <rect width="1920" height="1080" fill="url(#bottom-gold-glow)" />
-
-          <use href="#corner-moroccan-medallion" transform="translate(0, 1080)" />
-          <use
-            href="#corner-moroccan-medallion"
-            transform="translate(1920, 1080) scale(-1, 1)"
-          />
-        </svg>
-      </div>
-
       {/* Main Centered Stage */}
       <main className="relative z-10 w-full max-w-[440px] flex flex-col items-center gap-6">
         {/* Big Illuminated Golden Quran Icon & App Title */}
@@ -490,16 +275,16 @@ export const AuthPage: React.FC<AuthPageProps> = ({
             </svg>
           </div>
 
-          <h1 className="font-amiri text-[2.9rem] font-bold tracking-[0.02em] leading-[1.08] bg-gradient-to-b from-[#FFF3B8] via-[#E6C35C] to-[#BA9228] bg-clip-text text-transparent drop-shadow-[0_4px_22px_rgba(212,175,55,0.28)] m-0">
+          <h1 className="font-tajawal text-4xl sm:text-5xl font-extrabold tracking-tight leading-tight text-white m-0">
             {t.appName}
           </h1>
         </div>
 
-        {/* Translucent Dark Emerald Login / Signup / Email Verification Card */}
-        <div className="w-full bg-[#081C17]/75 backdrop-blur-md border border-[#D4AF37]/30 rounded-[22px] px-7 pt-6 pb-7 shadow-[0_24px_60px_rgba(0,0,0,0.65)]">
+        {/* Emerald panel: Login / Signup / Email Verification Card */}
+        <div className="w-full bg-[#062319]/90 backdrop-blur-md border border-white/10 rounded-3xl px-7 pt-6 pb-7 shadow-[0_18px_50px_rgba(0,0,0,0.45)]">
           {pendingVerification ? (
             <div className="flex flex-col">
-              <h2 className="text-xl font-bold text-[#F0CE63] text-center mb-1.5 font-tajawal">
+              <h2 className="text-2xl font-extrabold tracking-tight text-[#EEECE4] text-center mb-1.5 font-tajawal">
                 {lang === 'ar' ? 'تأكيد البريد الإلكتروني' : 'Verify your email'}
               </h2>
               <p className="text-xs text-sage text-center mb-1 font-tajawal">
@@ -547,13 +332,13 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                   }}
                   placeholder="12345678"
                   aria-label={lang === 'ar' ? 'رمز التحقق' : 'Verification code'}
-                  className="w-full bg-[#102A22]/75 border border-[#D4AF37]/60 rounded-xl px-4 py-3.5 text-center tracking-[0.45em] font-mono text-lg font-bold text-ivory placeholder:text-sage/40 focus:outline-none focus:border-[#F0CE63] focus:bg-[#14342A]/95 focus:ring-2 focus:ring-[#D4AF37]/20 transition"
+                  className="w-full bg-white/10 border border-white/15 rounded-full px-5 py-3 text-center tracking-[0.45em] font-mono text-lg font-bold text-white placeholder:text-white/30 focus:outline-none focus:border-[#D4AF37] transition"
                 />
 
                 <button
                   type="submit"
                   disabled={isSubmitting || isVerifiedSuccess}
-                  className="w-full bg-gradient-to-b from-[#0E2820]/95 to-[#081914]/98 border border-[#D4AF37]/85 text-[#F0CE63] rounded-full py-3.5 px-5 font-tajawal text-[0.96rem] font-bold cursor-pointer transition hover:border-[#FFE89E] hover:text-[#FFF5CC] hover:shadow-[0_0_22px_rgba(212,175,55,0.28)] disabled:opacity-60 disabled:cursor-not-allowed"
+                  className="w-full bg-[#EEECE4] hover:bg-white text-[#061713] rounded-full py-3 px-7 font-tajawal text-sm font-bold shadow-md cursor-pointer transition disabled:opacity-60 disabled:cursor-not-allowed"
                 >
                   {isSubmitting
                     ? lang === 'ar'
@@ -637,7 +422,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                   <>
                     <input
                       type="text"
-                      className="w-full bg-[#102A22]/75 border border-[#D4AF37]/50 rounded-xl px-4 py-3.5 text-ivory font-tajawal text-[0.95rem] placeholder:text-sage/80 focus:outline-none focus:border-[#F0CE63] focus:bg-[#14342A]/95 focus:ring-2 focus:ring-[#D4AF37]/20 transition"
+                      className="w-full bg-white/10 border border-white/15 rounded-full px-5 py-3 text-white font-tajawal text-sm placeholder:text-white/45 focus:outline-none focus:border-[#D4AF37] transition"
                       required
                       maxLength={60}
                       autoComplete="name"
@@ -651,7 +436,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                     />
                     <input
                       type="text"
-                      className="w-full bg-[#102A22]/75 border border-[#D4AF37]/50 rounded-xl px-4 py-3.5 text-ivory font-tajawal text-[0.95rem] placeholder:text-sage/80 focus:outline-none focus:border-[#F0CE63] focus:bg-[#14342A]/95 focus:ring-2 focus:ring-[#D4AF37]/20 transition"
+                      className="w-full bg-white/10 border border-white/15 rounded-full px-5 py-3 text-white font-tajawal text-sm placeholder:text-white/45 focus:outline-none focus:border-[#D4AF37] transition"
                       required
                       maxLength={20}
                       autoComplete="username"
@@ -664,7 +449,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
 
                 <input
                   type={isSignup ? 'email' : 'text'}
-                  className="w-full bg-[#102A22]/75 border border-[#D4AF37]/50 rounded-xl px-4 py-3.5 text-ivory font-tajawal text-[0.95rem] placeholder:text-sage/80 focus:outline-none focus:border-[#F0CE63] focus:bg-[#14342A]/95 focus:ring-2 focus:ring-[#D4AF37]/20 transition"
+                  className="w-full bg-white/10 border border-white/15 rounded-full px-5 py-3 text-white font-tajawal text-sm placeholder:text-white/45 focus:outline-none focus:border-[#D4AF37] transition"
                   required
                   autoComplete={isSignup ? 'email' : 'username'}
                   value={email}
@@ -680,7 +465,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
 
                 <input
                   type="password"
-                  className="w-full bg-[#102A22]/75 border border-[#D4AF37]/50 rounded-xl px-4 py-3.5 text-ivory font-tajawal text-[0.95rem] placeholder:text-sage/80 focus:outline-none focus:border-[#F0CE63] focus:bg-[#14342A]/95 focus:ring-2 focus:ring-[#D4AF37]/20 transition"
+                  className="w-full bg-white/10 border border-white/15 rounded-full px-5 py-3 text-white font-tajawal text-sm placeholder:text-white/45 focus:outline-none focus:border-[#D4AF37] transition"
                   required
                   minLength={8}
                   maxLength={128}
@@ -693,7 +478,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                 <button
                   type="submit"
                   disabled={isSubmitting}
-                  className="w-full mt-1.5 bg-gradient-to-b from-[#0E2820]/95 to-[#081914]/98 border border-[#D4AF37]/85 text-[#F0CE63] rounded-full py-3.5 px-5 font-tajawal text-[0.96rem] font-bold cursor-pointer transition hover:border-[#FFE89E] hover:text-[#FFF5CC] hover:shadow-[0_0_22px_rgba(212,175,55,0.28)] disabled:opacity-60 disabled:cursor-not-allowed"
+                  className="w-full mt-1.5 bg-[#EEECE4] hover:bg-white text-[#061713] rounded-full py-3 px-7 font-tajawal text-sm font-bold shadow-md cursor-pointer transition disabled:opacity-60 disabled:cursor-not-allowed"
                 >
                   {isSubmitting
                     ? lang === 'ar'
@@ -725,10 +510,10 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                 <span>{t.orContinue}</span>
               </div>
 
-              {/* Single Google Login Pill Button (Dark Emerald + Gold Logo) */}
+              {/* Single Google Login Pill Button (secondary style + gold logo) */}
               <button
                 type="button"
-                className="w-full bg-gradient-to-b from-[#0E2820]/95 to-[#081914]/98 text-[#F0CE63] border border-[#D4AF37]/85 rounded-full py-3 px-5 font-tajawal text-[0.94rem] font-bold flex items-center justify-center gap-3 cursor-pointer transition hover:border-[#FFE89E] hover:text-[#FFF5CC] hover:shadow-[0_0_22px_rgba(212,175,55,0.28)]"
+                className="w-full bg-[#133A30] hover:bg-[#194B3E] border border-white/15 text-[#EEECE4] rounded-full py-3 px-5 font-tajawal text-sm font-bold flex items-center justify-center gap-3 cursor-pointer transition"
                 onClick={handleGoogleLogin}
               >
                 <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
@@ -763,7 +548,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
           )}
           <button
             type="button"
-            className="w-12 h-12 rounded-full bg-[#0A201A]/85 border-[1.5px] border-[#D4AF37]/75 text-[#F0CE63] font-cinzel text-[0.95rem] font-bold flex items-center justify-center cursor-pointer transition hover:bg-[#D4AF37]/20 hover:border-[#FFF0B3] hover:scale-105 shadow-[0_6px_18px_rgba(0,0,0,0.45)]"
+            className="w-10 h-10 rounded-full bg-[#133A30] hover:bg-[#1B5243] border border-white/10 text-white font-tajawal text-xs font-bold flex items-center justify-center cursor-pointer transition"
             onClick={onToggleLang}
             title={lang === 'en' ? 'Switch to Arabic (العربية)' : 'Switch to English'}
           >
