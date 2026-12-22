@@ -28,6 +28,7 @@ class UserCreate(BaseModel):
           "username": "alice",
           "email": "alice@example.com",
           "password": "secret",
+          "city": "Casablanca",
         }
       ]
     }
@@ -38,6 +39,21 @@ class UserCreate(BaseModel):
   username: Username
   email: EmailStr
   password: str | None
+  city: City = City.GLOBAL
+
+
+class UserUpdate(BaseModel):
+  """Only the fields sent are changed. Send null to clear picture_url."""
+
+  # Refuse other fields (email, username...) instead of silently ignoring them.
+  model_config = ConfigDict(
+    extra="forbid",
+    json_schema_extra={"examples": [{"city": "Casablanca"}]},
+  )
+
+  picture_url: str | None = None
+  fullname: FullName | None = None
+  city: City | None = None
 
 
 class UserResponse(UserBase):

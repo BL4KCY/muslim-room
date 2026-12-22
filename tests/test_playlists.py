@@ -6,6 +6,7 @@ from sqlmodel import Session
 
 from app.app import app
 from app.core.security import create_access_token
+from app.core.session_store import create_session
 from app.modules.playlists import repository
 from app.modules.playlists.access import DbAccessChecker
 from app.modules.playlists.events import get_publisher
@@ -40,7 +41,7 @@ def publisher(client):
 
 
 @pytest.fixture
-def users(session) -> dict[str, dict]:
+def users(session, redis) -> dict[str, dict]:
   """name -> {"id": ..., "headers": ...} for alice, bob and carol."""
   result = {}
   for name in ("alice", "bob", "carol"):
@@ -53,7 +54,10 @@ def users(session) -> dict[str, dict]:
     )
     session.add(user)
     session.commit()
-    token = create_access_token({"sub": name, "uid": user.id, "scopes": ["me"]})
+    sid, _ = asyncio.run(create_session(redis, user.id))
+    token = create_access_token(
+      {"sub": name, "uid": user.id, "scopes": ["me"], "sid": sid}
+    )
     result[name] = {"id": user.id, "headers": {"Authorization": f"Bearer {token}"}}
   return result
 
@@ -355,5 +359,3 @@ def test_db_access_checker(client, users, publisher, engine, session):
   assert not can("carol", f"playlist:{playlist_id}")
   for room in ("playlist:999", "playlist:0" + str(playlist_id), "event:1", "x"):
     assert not can("alice", room)
-
-

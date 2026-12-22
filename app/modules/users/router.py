@@ -11,12 +11,14 @@ from app.modules.users.schema import (
   DownloadResponse,
   PasswordChangeRequest,
   UserResponse,
+  UserUpdate,
   VerificationRequest,
 )
 from app.modules.users.service import (
   change_password,
   consume_download,
   get_current_user,
+  update_profile,
   verify_email_code,
 )
 
@@ -35,13 +37,20 @@ def my_profile(
 ) -> UserResponse:
   return current_user
 
-
 @router.post("/me/downloads", response_model=DownloadResponse)
 def register_download(
   current_user: Annotated[User, Depends(get_current_active_user)],
   session: SessionDep,
 ) -> DownloadResponse:
   return consume_download(current_user, session)
+
+@router.patch("/me", response_model=UserResponse)
+def update_my_profile(
+  body: UserUpdate,
+  current_user: Annotated[User, Depends(get_current_active_user)],
+  session: SessionDep,
+) -> UserResponse:
+  return update_profile(current_user, body, session)
 
 
 verify_rate_limit = make_rate_limit(5, 60)

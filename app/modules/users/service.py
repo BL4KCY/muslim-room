@@ -26,6 +26,7 @@ from app.modules.users.schema import (
   UserCreate,
   UserRegistrationResponse,
   UserResponse,
+  UserUpdate,
 )
 from app.modules.users.types import JoinMethod, Username
 from app.utils.code_generator import generate_verification_code
@@ -173,6 +174,20 @@ async def resend_verification_email(
   except Exception:
     await redis.delete(redis_key)
     raise
+
+
+def update_profile(user: User, body: UserUpdate, session: SessionDep) -> User:
+  user.sqlmodel_update(
+    {
+      field: value
+      for field, value in body.model_dump(exclude_unset=True).items()
+      if value is not None or field == "picture_url"
+    }
+  )
+  session.add(user)
+  session.commit()
+  session.refresh(user)
+  return user
 
 
 async def change_password(
