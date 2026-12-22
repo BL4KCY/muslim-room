@@ -65,6 +65,8 @@ import {
   voteWebSuggestion,
 } from '../services/api';
 import { SettingsPage, SettingsSection, SETTINGS_SECTIONS } from './SettingsPage';
+import { createPortal } from 'react-dom';
+import { PRIVACY_POLICY } from '../content/privacy';
 
 interface LandingPageProps {
   lang: Language;
@@ -287,6 +289,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   const [activePlaylistId, setActivePlaylistId] = useState<number | null>(null);
   const [playlistToast, setPlaylistToast] = useState<string | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const [isPrivacyOpen, setIsPrivacyOpen] = useState(false);
 
   // Create Playlist form state (no description)
   const [newPlaylistName, setNewPlaylistName] = useState('');
@@ -3363,6 +3367,15 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               <li>
                 <button
                   type="button"
+                  onClick={() => setIsPrivacyOpen(true)}
+                  className="hover:text-[#F0CE63] transition cursor-pointer"
+                >
+                  {PRIVACY_POLICY[lang].heading}
+                </button>
+              </li>
+              <li>
+                <button
+                  type="button"
                   onClick={onToggleLang}
                   className="hover:text-[#F0CE63] transition cursor-pointer"
                 >
@@ -3383,9 +3396,55 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         </div>
         <div className="max-w-7xl mx-auto px-4 sm:px-8 mt-8 pt-5 border-t border-white/10 text-xs text-[#6B8E7C] flex flex-wrap items-center justify-between gap-2">
           <span>© {new Date().getFullYear()} Muslim Room</span>
+          <button
+            type="button"
+            onClick={() => setIsPrivacyOpen(true)}
+            className="hover:text-[#F0CE63] transition cursor-pointer"
+          >
+            {PRIVACY_POLICY[lang].heading}
+          </button>
           <span>{lang === 'ar' ? 'جميع الحقوق محفوظة' : 'All rights reserved'}</span>
         </div>
       </footer>
+      {isPrivacyOpen &&
+        typeof document !== 'undefined' &&
+        createPortal(
+        <div
+          className="fixed inset-0 z-[1000] flex items-center justify-center bg-black/70 p-4"
+          onClick={() => setIsPrivacyOpen(false)}
+          role="dialog"
+          aria-modal="true"
+          aria-label={PRIVACY_POLICY[lang].heading}
+        >
+          <div
+            dir={lang === 'ar' ? 'rtl' : 'ltr'}
+            className="w-full max-w-2xl max-h-[85vh] overflow-y-auto rounded-2xl border border-white/10 bg-[#0B2A21] p-6 text-[#C9D6D0]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-4 mb-1">
+              <h2 className="text-xl font-extrabold text-[#F0CE63]">
+                {PRIVACY_POLICY[lang].heading}
+              </h2>
+              <button
+                type="button"
+                onClick={() => setIsPrivacyOpen(false)}
+                aria-label={lang === 'ar' ? 'إغلاق' : 'Close'}
+                className="text-[#8A9E96] hover:text-[#F0CE63] transition cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+            <p className="text-xs text-[#6B8E7C] mb-5">{PRIVACY_POLICY[lang].updated}</p>
+            {PRIVACY_POLICY[lang].sections.map((sec) => (
+              <section key={sec.title} className="mb-4">
+                <h3 className="text-sm font-bold text-[#EEECE4] mb-1">{sec.title}</h3>
+                <p className="text-sm leading-relaxed text-[#8A9E96]">{sec.body}</p>
+              </section>
+            ))}
+          </div>
+        </div>,
+        document.body
+      )}
       </div>
       </div>
 
