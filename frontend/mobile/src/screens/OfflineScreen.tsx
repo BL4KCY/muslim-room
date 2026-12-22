@@ -21,15 +21,23 @@ import { MobileUser } from './AuthScreen';
 import { MobileLanguage } from '../i18n/translations';
 import {
   FREE_OFFLINE_SURAH_LIMIT,
+  FREE_SUBSCRIPTION_STATE,
   MobileOfflineDownload,
   MobileOfflinePlan,
+  MobilePremiumSubscription,
   OfflineDownloadLimitError,
   buildMobileOfflineDownloadKey,
   downloadMobileSurahOffline,
+  isMobileUserPremium,
+  loadMobileBackendDownloadCount,
   loadMobileOfflineDownloads,
+  loadMobilePremiumSubscription,
   recordMobileRecentRecitation,
   removeMobileOfflineDownload,
+  subscribeMobileDownloadCountChanges,
+  subscribeMobilePremiumChanges,
 } from '../services/api';
+import { PremiumActivationModal } from '../components/PremiumActivationModal';
 import {
   ALL_QURAN_SURAHS,
   FAMOUS_RECITERS,
@@ -95,9 +103,18 @@ export const OfflineScreen: React.FC<OfflineScreenProps> = ({
   onDownloadsChanged,
 }) => {
   const isRtl = lang === 'ar';
-  const isPro = userPlan === 'pro' || Boolean(user.isPro);
+  const [premiumSub, setPremiumSub] = useState<MobilePremiumSubscription>(
+    FREE_SUBSCRIPTION_STATE
+  );
+  const isPro =
+    premiumSub.status === 'active' ||
+    userPlan === 'pro' ||
+    Boolean(user.isPro);
 
   const [downloads, setDownloads] = useState<MobileOfflineDownload[]>([]);
+  const [backendDownloadCount, setBackendDownloadCount] = useState<number>(
+    user.downloadCount ?? 0
+  );
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isCheckingConnection, setIsCheckingConnection] =
     useState<boolean>(false);
@@ -124,6 +141,34 @@ export const OfflineScreen: React.FC<OfflineScreenProps> = ({
 
   // Pro Upgrade Prompt Modal (triggered when Free user hits 3-Surah limit or taps Upgrade)
   const [isUpgradeModalOpen, setIsUpgradeModalOpen] = useState<boolean>(false);
+  const [upgradeReason, setUpgradeReason] = useState<
+    'download_limit' | 'manage'
+  >('manage');
+
+  useEffect(() => {
+    let cancelled = false;
+    loadMobilePremiumSubscription(user.id, user.isPro).then((sub) => {
+      if (!cancelled) setPremiumSub(sub);
+    });
+    loadMobileBackendDownloadCount(user.id, user.downloadCount).then((cnt) => {
+      if (!cancelled) setBackendDownloadCount(cnt);
+    });
+    const unsub = subscribeMobilePremiumChanges((changedId, sub) => {
+      if (!cancelled && changedId === user.id) {
+        setPremiumSub(sub);
+      }
+    });
+    const unsubDl = subscribeMobileDownloadCountChanges((changedId, cnt) => {
+      if (!cancelled && changedId === user.id) {
+        setBackendDownloadCount(cnt);
+      }
+    });
+    return () => {
+      cancelled = true;
+      unsub();
+      unsubDl();
+    };
+  }, [user.id, user.isPro, user.downloadCount]);
 
   useEffect(() => {
     setAudioModeAsync({
@@ -285,8 +330,14 @@ export const OfflineScreen: React.FC<OfflineScreenProps> = ({
     );
   };
 
+  const effectiveUsedDownloads = Math.max(
+    downloads.length,
+    backendDownloadCount
+  );
+
   const handleOpenAddSurahSheet = () => {
-    if (!isPro && downloads.length >= FREE_OFFLINE_SURAH_LIMIT) {
+    if (!isPro && effectiveUsedDownloads >= FREE_OFFLINE_SURAH_LIMIT) {
+      setUpgradeReason('download_limit');
       setIsUpgradeModalOpen(true);
       return;
     }
@@ -365,8 +416,11 @@ export const OfflineScreen: React.FC<OfflineScreenProps> = ({
       return;
     }
 
-    if (!isPro && downloads.length >= FREE_OFFLINE_SURAH_LIMIT) {
+    const verifiedPremium =
+      isPro || (await isMobileUserPremium(user.id, user.isPro));
+    if (!verifiedPremium && effectiveUsedDownloads >= FREE_OFFLINE_SURAH_LIMIT) {
       setIsAddModalOpen(false);
+      setUpgradeReason('download_limit');
       setIsUpgradeModalOpen(true);
       return;
     }
@@ -417,6 +471,7 @@ export const OfflineScreen: React.FC<OfflineScreenProps> = ({
     } catch (err) {
       if (err instanceof OfflineDownloadLimitError) {
         setIsAddModalOpen(false);
+        setUpgradeReason('download_limit');
         setIsUpgradeModalOpen(true);
       } else {
         showToast(
@@ -447,8 +502,14 @@ export const OfflineScreen: React.FC<OfflineScreenProps> = ({
     }
   };
 
-  const quotaUsed = Math.min(downloads.length, FREE_OFFLINE_SURAH_LIMIT);
-  const quotaRatio = Math.min(1, downloads.length / FREE_OFFLINE_SURAH_LIMIT);
+  const quotaUsed = Math.min(
+    effectiveUsedDownloads,
+    FREE_OFFLINE_SURAH_LIMIT
+  );
+  const quotaRatio = Math.min(
+    1,
+    effectiveUsedDownloads / FREE_OFFLINE_SURAH_LIMIT
+  );
 
   return (
     <View style={styles.screen}>
@@ -547,19 +608,30 @@ export const OfflineScreen: React.FC<OfflineScreenProps> = ({
           {!isPro ? (
             <TouchableOpacity
               style={styles.upgradeSmallBtn}
-              onPress={() => setIsUpgradeModalOpen(true)}
+              onPress={() => {
+                setUpgradeReason('manage');
+                setIsUpgradeModalOpen(true);
+              }}
               activeOpacity={0.85}
             >
               <Text style={styles.upgradeSmallBtnText}>
-                {lang === 'ar' ? 'ترقية إلى Pro' : 'Go Pro'}
+                {lang === 'ar' ? 'ترقية إلى Premium' : 'Go Premium'}
               </Text>
             </TouchableOpacity>
           ) : (
-            <Text style={styles.storageMetaText}>
-              {downloads.length}{' '}
-              {lang === 'ar' ? 'سور' : downloads.length === 1 ? 'Surah' : 'Surahs'}{' '}
-              • {formatFileSizeMb(totalStorageBytes, lang)}
-            </Text>
+            <TouchableOpacity
+              onPress={() => {
+                setUpgradeReason('manage');
+                setIsUpgradeModalOpen(true);
+              }}
+              activeOpacity={0.8}
+            >
+              <Text style={styles.storageMetaText}>
+                {downloads.length}{' '}
+                {lang === 'ar' ? 'سور' : downloads.length === 1 ? 'Surah' : 'Surahs'}{' '}
+                • {formatFileSizeMb(totalStorageBytes, lang)}
+              </Text>
+            </TouchableOpacity>
           )}
         </View>
 
@@ -570,7 +642,7 @@ export const OfflineScreen: React.FC<OfflineScreenProps> = ({
                 style={[
                   styles.quotaFill,
                   { width: `${Math.round(quotaRatio * 100)}%` },
-                  downloads.length >= FREE_OFFLINE_SURAH_LIMIT &&
+                  effectiveUsedDownloads >= FREE_OFFLINE_SURAH_LIMIT &&
                     styles.quotaFillFull,
                 ]}
               />
@@ -581,15 +653,15 @@ export const OfflineScreen: React.FC<OfflineScreenProps> = ({
                 isRtl ? styles.alignRtlText : styles.alignLtrText,
               ]}
             >
-              {downloads.length >= FREE_OFFLINE_SURAH_LIMIT
+              {effectiveUsedDownloads >= FREE_OFFLINE_SURAH_LIMIT
                 ? lang === 'ar'
-                  ? 'وصلت إلى الحد الأقصى (٣ سور). احذف سورة أو قم بالترقية إلى Pro لتحميل عدد غير محدود من السور.'
-                  : 'You reached the 3-Surah free limit. Delete a Surah or upgrade to Pro for unlimited downloads.'
+                  ? 'وصلت إلى الحد الأقصى (٣ سور). قم بتفعيل عضوية Premium لتحميل عدد غير محدود من السور.'
+                  : 'You reached the 3-Surah free limit. Activate Premium for unlimited downloads.'
                 : lang === 'ar'
-                  ? `يمكنك تحميل ${FREE_OFFLINE_SURAH_LIMIT - downloads.length} سور إضافية مجاناً، أو الترقية إلى Pro لتحميل المصحف كاملاً.`
-                  : `${FREE_OFFLINE_SURAH_LIMIT - downloads.length} free download${
-                      FREE_OFFLINE_SURAH_LIMIT - downloads.length === 1 ? '' : 's'
-                    } left — upgrade to Pro for unlimited Surahs.`}
+                  ? `يمكنك تحميل ${FREE_OFFLINE_SURAH_LIMIT - effectiveUsedDownloads} سور إضافية مجاناً، أو الترقية إلى Premium لتحميل المصحف كاملاً.`
+                  : `${FREE_OFFLINE_SURAH_LIMIT - effectiveUsedDownloads} free download${
+                      FREE_OFFLINE_SURAH_LIMIT - effectiveUsedDownloads === 1 ? '' : 's'
+                    } left — upgrade to Premium for unlimited Surahs.`}
             </Text>
           </>
         )}
@@ -1121,92 +1193,33 @@ export const OfflineScreen: React.FC<OfflineScreenProps> = ({
         </View>
       </Modal>
 
-      {/* ================= PRO UPGRADE MODAL (3-SURAH LIMIT GATE) ================= */}
-      <Modal
+      {/* ================= STRUCTURED PREMIUM ACTIVATION MODAL ================= */}
+      <PremiumActivationModal
         visible={isUpgradeModalOpen}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setIsUpgradeModalOpen(false)}
-      >
-        <View style={styles.upgradeBackdrop}>
-          <View style={styles.upgradeCard}>
-            <View style={styles.upgradeCrownCircle}>
-              <CrownProIcon size={28} color="#F0CE63" />
-            </View>
-
-            <Text style={styles.upgradeTitle}>
-              {lang === 'ar'
-                ? 'ترقية إلى Quran Room Pro'
-                : 'Upgrade to Quran Room Pro'}
-            </Text>
-
-            <Text style={styles.upgradeDesc}>
-              {lang === 'ar'
-                ? `تتيح الخطة المجانية تحميل ${FREE_OFFLINE_SURAH_LIMIT} سور فقط للاستماع بدون إنترنت. اشترك في خطة Pro المدفوعة لتحميل عدد غير محدود من السور بجميع الروايات.`
-                : `Free accounts can save up to ${FREE_OFFLINE_SURAH_LIMIT} Surahs offline. Upgrade to our paid Pro plan to download unlimited Surahs across all reciters and Riwayat.`}
-            </Text>
-
-            <View style={styles.upgradePerksList}>
-              {[
-                lang === 'ar'
-                  ? 'تحميل غير محدود لجميع سور القرآن الكريم (١١٤ سورة)'
-                  : 'Unlimited offline Surah downloads (all 114 Surahs)',
-                lang === 'ar'
-                  ? 'استماع كامل بدون إنترنت بروايتي حفص وورش'
-                  : 'Full offline playback in both Hafs & Warsh Riwayat',
-                lang === 'ar'
-                  ? 'دعم استمرار وتطوير منصة غرفة القرآن'
-                  : 'Directly supports the Quran Room sanctuary',
-              ].map((perk) => (
-                <View
-                  key={perk}
-                  style={[styles.upgradePerkRow, isRtl && styles.rtlRow]}
-                >
-                  <DownloadedCheckIcon size={16} color="#2DD4BF" />
-                  <Text
-                    style={[
-                      styles.upgradePerkText,
-                      isRtl ? styles.alignRtlText : styles.alignLtrText,
-                    ]}
-                  >
-                    {perk}
-                  </Text>
-                </View>
-              ))}
-            </View>
-
-            <TouchableOpacity
-              style={[styles.activateProBtn, isRtl && styles.rtlRow]}
-              onPress={() => {
-                onUpgradeToPro();
-                setIsUpgradeModalOpen(false);
-                showToast(
-                  lang === 'ar'
-                    ? 'تم تفعيل اشتراك Pro — يمكنك الآن تحميل سور غير محدودة!'
-                    : 'Pro plan activated — unlimited offline downloads unlocked!'
-                );
-              }}
-              activeOpacity={0.85}
-            >
-              <CrownProIcon size={17} color="#061713" />
-              <Text style={styles.activateProBtnText}>
-                {lang === 'ar'
-                  ? 'الترقية إلى Pro (تحميل غير محدود)'
-                  : 'Upgrade to Pro — Unlimited Surahs'}
-              </Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={styles.upgradeLaterBtn}
-              onPress={() => setIsUpgradeModalOpen(false)}
-            >
-              <Text style={styles.upgradeLaterBtnText}>
-                {lang === 'ar' ? 'ليس الآن' : 'Not Now'}
-              </Text>
-            </TouchableOpacity>
-          </View>
-        </View>
-      </Modal>
+        lang={lang}
+        userId={user.id}
+        currentSubscription={premiumSub}
+        downloadedCount={effectiveUsedDownloads}
+        triggerReason={upgradeReason}
+        onClose={() => setIsUpgradeModalOpen(false)}
+        onSubscriptionUpdated={(next) => {
+          setPremiumSub(next);
+          if (next.status === 'active') {
+            onUpgradeToPro();
+            showToast(
+              lang === 'ar'
+                ? 'تم تفعيل عضوية Premium — يمكنك الآن تحميل سور غير محدودة!'
+                : 'Premium activated — unlimited offline downloads unlocked!'
+            );
+          } else {
+            showToast(
+              lang === 'ar'
+                ? 'تمت العودة إلى الخطة المجانية'
+                : 'Reverted to Free plan'
+            );
+          }
+        }}
+      />
     </View>
   );
 };

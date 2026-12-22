@@ -17,10 +17,14 @@ import {
   getMobileApiBaseUrl,
   extractMobileApiError,
   isMobileNetworkOfflineError,
+  loadMobileCustomDisplayName,
   loginMobile,
   mobileFetch,
   reportMobileConnectionState,
+  requestMobileForgotPasswordByEmail,
+  saveMobileBackendDownloadCount,
   signInWithGoogleMobile,
+  submitMobilePasswordReset,
 } from '../services/api';
 import { VerifyEmailScreen } from './VerifyEmailScreen';
 import {
@@ -34,7 +38,9 @@ export interface MobileUser {
   id: string;
   displayName: string;
   maskedEmail: string;
+  pictureUrl?: string | null;
   isPro?: boolean;
+  downloadCount?: number;
 }
 
 interface AuthScreenProps {
@@ -62,9 +68,22 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     username: string;
     maskedEmail: string;
   } | null>(null);
+  const [successMessage, setSuccessMessage] = useState<string | null>(null);
+
+  // Forgot Password flow state ('none' | 'requestEmail' | 'confirmToken')
+  const [forgotStep, setForgotStep] = useState<
+    'none' | 'requestEmail' | 'confirmToken'
+  >('none');
+  const [forgotEmail, setForgotEmail] = useState('');
+  const [forgotMaskedEmail, setForgotMaskedEmail] = useState('');
+  const [resetTokenOrLink, setResetTokenOrLink] = useState('');
+  const [resetNewPassword, setResetNewPassword] = useState('');
+  const [resetConfirmPassword, setResetConfirmPassword] = useState('');
+  const [isForgotSubmitting, setIsForgotSubmitting] = useState(false);
 
   const handleSubmit = async () => {
     setErrorMessage(null);
+    setSuccessMessage(null);
     const trimmedFullName = fullName.trim().replace(/\s+/g, ' ');
     const trimmedUsername = username.trim();
     const trimmedEmail = email.trim();
@@ -146,10 +165,25 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
 
   const completeLogin = async (username: string, pwd: string) => {
     const currentUser = await loginMobile(username, pwd);
+    const uid = String(currentUser.id);
+    const customName = await loadMobileCustomDisplayName(uid);
+    const dlCount =
+      typeof currentUser.download_count === 'number' &&
+      Number.isInteger(currentUser.download_count) &&
+      currentUser.download_count >= 0
+        ? currentUser.download_count
+        : 0;
+    await saveMobileBackendDownloadCount(uid, dlCount);
     onLoginSuccess({
-      id: String(currentUser.id),
-      displayName: currentUser.username,
+      id: uid,
+      displayName: customName || currentUser.username,
       maskedEmail: maskEmailMobile(currentUser.email),
+      pictureUrl:
+        typeof currentUser.picture_url === 'string' &&
+        currentUser.picture_url.startsWith('https://')
+          ? currentUser.picture_url
+          : null,
+      downloadCount: dlCount,
       isPro: Boolean(
         currentUser.is_pro ||
           currentUser.plan === 'pro' ||
@@ -179,10 +213,25 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     try {
       const currentUser = await signInWithGoogleMobile();
       if (!currentUser) return;
+      const uid = String(currentUser.id);
+      const customName = await loadMobileCustomDisplayName(uid);
+      const dlCount =
+        typeof currentUser.download_count === 'number' &&
+        Number.isInteger(currentUser.download_count) &&
+        currentUser.download_count >= 0
+          ? currentUser.download_count
+          : 0;
+      await saveMobileBackendDownloadCount(uid, dlCount);
       onLoginSuccess({
-        id: String(currentUser.id),
-        displayName: currentUser.username,
+        id: uid,
+        displayName: customName || currentUser.username,
         maskedEmail: maskEmailMobile(currentUser.email),
+        pictureUrl:
+          typeof currentUser.picture_url === 'string' &&
+          currentUser.picture_url.startsWith('https://')
+            ? currentUser.picture_url
+            : null,
+        downloadCount: dlCount,
         isPro: Boolean(
           currentUser.is_pro ||
             currentUser.plan === 'pro' ||
@@ -203,6 +252,102 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
       setErrorMessage(msg);
     } finally {
       setIsGoogleSubmitting(false);
+    }
+  };
+
+  const handleRequestForgotEmail = async () => {
+    if (isForgotSubmitting) return;
+    setErrorMessage(null);
+    setSuccessMessage(null);
+
+    const trimmedEmail = forgotEmail.trim();
+    if (!trimmedEmail || !trimmedEmail.includes('@')) {
+      setErrorMessage(t.invalidEmailError);
+      return;
+    }
+
+    setIsForgotSubmitting(true);
+    try {
+      const { maskedEmail } =
+        await requestMobileForgotPasswordByEmail(trimmedEmail);
+      setForgotMaskedEmail(maskedEmail);
+      setForgotStep('confirmToken');
+      setSuccessMessage(
+        lang === 'ar'
+          ? `إذا كان البريد مسجلاً، فقد أرسلنا رمز/رابط الاستعادة إلى ${maskedEmail}.`
+          : `If an account exists for ${maskedEmail}, a reset token was sent.`
+      );
+    } catch (err) {
+      if (isMobileNetworkOfflineError(err)) {
+        reportMobileConnectionState(false);
+        return;
+      }
+      setErrorMessage(
+        err instanceof Error
+          ? err.message
+          : lang === 'ar'
+            ? 'تعذر إرسال طلب استعادة كلمة المرور.'
+            : 'Could not send password reset request.'
+      );
+    } finally {
+      setIsForgotSubmitting(false);
+    }
+  };
+
+  const handleConfirmForgotReset = async () => {
+    if (isForgotSubmitting) return;
+    setErrorMessage(null);
+    setSuccessMessage(null);
+
+    if (!resetTokenOrLink.trim()) {
+      setErrorMessage(
+        lang === 'ar'
+          ? 'يرجى لصق رمز أو رابط الاستعادة من بريدك الإلكتروني.'
+          : 'Please paste the reset token or link from your email.'
+      );
+      return;
+    }
+    if (resetNewPassword.length < 8 || resetNewPassword.length > 128) {
+      setErrorMessage(t.shortPasswordError);
+      return;
+    }
+    if (resetNewPassword !== resetConfirmPassword) {
+      setErrorMessage(
+        lang === 'ar'
+          ? 'كلمتا المرور الجديدتان غير متطابقتين.'
+          : 'New passwords do not match.'
+      );
+      return;
+    }
+
+    setIsForgotSubmitting(true);
+    try {
+      await submitMobilePasswordReset(resetTokenOrLink, resetNewPassword);
+      setForgotStep('none');
+      setResetTokenOrLink('');
+      setResetNewPassword('');
+      setResetConfirmPassword('');
+      setIsSignup(false);
+      setPassword('');
+      setSuccessMessage(
+        lang === 'ar'
+          ? 'تم تعيين كلمة المرور الجديدة بنجاح! يمكنك تسجيل الدخول الآن.'
+          : 'Your password has been reset! Please sign in with your new password.'
+      );
+    } catch (err) {
+      if (isMobileNetworkOfflineError(err)) {
+        reportMobileConnectionState(false);
+        return;
+      }
+      setErrorMessage(
+        err instanceof Error
+          ? err.message
+          : lang === 'ar'
+            ? 'رمز الاستعادة غير صالح أو منتهي الصلاحية.'
+            : 'Invalid or expired reset token.'
+      );
+    } finally {
+      setIsForgotSubmitting(false);
     }
   };
 
@@ -254,7 +399,13 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
               { fontFamily: FONTS.tajawal },
             ]}
           >
-            {isSignup ? t.signupSubtitle : t.loginSubtitle}
+            {forgotStep !== 'none'
+              ? lang === 'ar'
+                ? 'استعادة كلمة المرور لحسابك'
+                : 'Reset your account password'
+              : isSignup
+                ? t.signupSubtitle
+                : t.loginSubtitle}
           </Text>
         </View>
 
@@ -264,6 +415,175 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
           </View>
         )}
 
+        {successMessage && (
+          <View style={styles.successBanner}>
+            <Text style={styles.successText}>{successMessage}</Text>
+          </View>
+        )}
+
+        {forgotStep !== 'none' ? (
+          <View style={styles.formSection}>
+            {forgotStep === 'requestEmail' ? (
+              <>
+                <View style={styles.inputWrap}>
+                  <TextInput
+                    style={[styles.input, t.isRtl && styles.rtlInput]}
+                    value={forgotEmail}
+                    onChangeText={setForgotEmail}
+                    keyboardType="email-address"
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    placeholder={t.emailLabel}
+                    placeholderTextColor="#6B857B"
+                  />
+                </View>
+
+                <TouchableOpacity
+                  style={[
+                    styles.solidGoldButton,
+                    isForgotSubmitting && { opacity: 0.65 },
+                  ]}
+                  onPress={() => void handleRequestForgotEmail()}
+                  disabled={isForgotSubmitting}
+                  activeOpacity={0.88}
+                >
+                  <Text style={styles.solidGoldButtonText}>
+                    {isForgotSubmitting
+                      ? lang === 'ar'
+                        ? 'جاري الإرسال...'
+                        : 'Sending...'
+                      : lang === 'ar'
+                        ? 'إرسال رمز استعادة كلمة المرور'
+                        : 'Send Password Reset Code'}
+                  </Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={styles.forgotInlineBtn}
+                  onPress={() => {
+                    setErrorMessage(null);
+                    setSuccessMessage(null);
+                    setForgotStep('confirmToken');
+                  }}
+                >
+                  <Text style={styles.switchLinkText}>
+                    {lang === 'ar'
+                      ? 'لديّ رمز الاستعادة بالفعل'
+                      : 'I already have a reset token'}
+                  </Text>
+                </TouchableOpacity>
+              </>
+            ) : (
+              <>
+                {forgotMaskedEmail ? (
+                  <Text style={styles.forgotHintText}>
+                    {lang === 'ar'
+                      ? `تحقق من بريدك (${forgotMaskedEmail}) والصق رمز أو رابط الاستعادة بالأسفل (صالح لمدة 15 دقيقة).`
+                      : `Check ${forgotMaskedEmail} and paste the reset token or link below (valid for 15 minutes).`}
+                  </Text>
+                ) : null}
+
+                <View style={styles.inputWrap}>
+                  <TextInput
+                    style={[styles.input, t.isRtl && styles.rtlInput]}
+                    value={resetTokenOrLink}
+                    onChangeText={setResetTokenOrLink}
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    placeholder={
+                      lang === 'ar'
+                        ? 'رمز أو رابط الاستعادة من البريد'
+                        : 'Reset token or reset link from email'
+                    }
+                    placeholderTextColor="#6B857B"
+                  />
+                </View>
+
+                <View style={styles.inputWrap}>
+                  <TextInput
+                    style={[styles.input, t.isRtl && styles.rtlInput]}
+                    value={resetNewPassword}
+                    onChangeText={setResetNewPassword}
+                    secureTextEntry
+                    placeholder={
+                      lang === 'ar'
+                        ? 'كلمة المرور الجديدة (8 أحرف على الأقل)'
+                        : 'New password (min 8 characters)'
+                    }
+                    placeholderTextColor="#6B857B"
+                  />
+                </View>
+
+                <View style={styles.inputWrap}>
+                  <TextInput
+                    style={[styles.input, t.isRtl && styles.rtlInput]}
+                    value={resetConfirmPassword}
+                    onChangeText={setResetConfirmPassword}
+                    secureTextEntry
+                    placeholder={
+                      lang === 'ar'
+                        ? 'تأكيد كلمة المرور الجديدة'
+                        : 'Confirm new password'
+                    }
+                    placeholderTextColor="#6B857B"
+                  />
+                </View>
+
+                <TouchableOpacity
+                  style={[
+                    styles.solidGoldButton,
+                    isForgotSubmitting && { opacity: 0.65 },
+                  ]}
+                  onPress={() => void handleConfirmForgotReset()}
+                  disabled={isForgotSubmitting}
+                  activeOpacity={0.88}
+                >
+                  <Text style={styles.solidGoldButtonText}>
+                    {isForgotSubmitting
+                      ? lang === 'ar'
+                        ? 'جاري التحديث...'
+                        : 'Updating...'
+                      : lang === 'ar'
+                        ? 'تعيين كلمة المرور الجديدة'
+                        : 'Reset Password'}
+                  </Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={styles.forgotInlineBtn}
+                  onPress={() => {
+                    setErrorMessage(null);
+                    setSuccessMessage(null);
+                    setForgotStep('requestEmail');
+                  }}
+                >
+                  <Text style={styles.switchPromptText}>
+                    {lang === 'ar'
+                      ? 'إعادة إرسال الرمز إلى البريد الإلكتروني'
+                      : 'Resend reset email'}
+                  </Text>
+                </TouchableOpacity>
+              </>
+            )}
+
+            <View style={styles.switchRow}>
+              <TouchableOpacity
+                onPress={() => {
+                  setForgotStep('none');
+                  setErrorMessage(null);
+                  setSuccessMessage(null);
+                }}
+              >
+                <Text style={styles.switchLinkText}>
+                  {lang === 'ar'
+                    ? 'العودة إلى تسجيل الدخول'
+                    : 'Back to Sign In'}
+                </Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        ) : (
+          <>
         {/* Center: Clean Flat Input Fields with Breathing Room */}
         <View style={styles.formSection}>
           {isSignup && (
@@ -318,6 +638,29 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
             />
           </View>
 
+          {!isSignup && (
+            <View
+              style={[
+                styles.forgotRow,
+                t.isRtl ? styles.forgotRowRtl : styles.forgotRowLtr,
+              ]}
+            >
+              <TouchableOpacity
+                onPress={() => {
+                  setErrorMessage(null);
+                  setSuccessMessage(null);
+                  setForgotEmail(email.trim());
+                  setForgotStep('requestEmail');
+                }}
+                activeOpacity={0.75}
+              >
+                <Text style={styles.forgotLinkText}>
+                  {lang === 'ar' ? 'نسيت كلمة المرور؟' : 'Forgot password?'}
+                </Text>
+              </TouchableOpacity>
+            </View>
+          )}
+
           {/* Action: Single Solid Gold Button with Clean Typography */}
           <TouchableOpacity
             style={[styles.solidGoldButton, isSubmitting && { opacity: 0.65 }]}
@@ -346,6 +689,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
             onPress={() => {
               setIsSignup(!isSignup);
               setErrorMessage(null);
+              setSuccessMessage(null);
             }}
           >
             <Text style={styles.switchLinkText}>
@@ -380,6 +724,8 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
               : t.googleBtn}
           </Text>
         </TouchableOpacity>
+          </>
+        )}
 
         {/* Bottom Minimalist Language Switcher */}
         <View style={styles.footerWrap}>
@@ -452,6 +798,46 @@ const styles = StyleSheet.create({
     fontFamily: FONTS.tajawal,
     color: '#FCA5A5',
     fontSize: 12,
+    textAlign: 'center',
+  },
+  successBanner: {
+    backgroundColor: 'rgba(45, 212, 191, 0.12)',
+    borderRadius: 10,
+    paddingVertical: 10,
+    paddingHorizontal: 14,
+    marginBottom: 20,
+  },
+  successText: {
+    fontFamily: FONTS.tajawal,
+    color: '#5EEAD4',
+    fontSize: 12.5,
+    textAlign: 'center',
+  },
+  forgotRow: {
+    width: '100%',
+    marginTop: -6,
+  },
+  forgotRowLtr: {
+    alignItems: 'flex-end',
+  },
+  forgotRowRtl: {
+    alignItems: 'flex-start',
+  },
+  forgotLinkText: {
+    fontFamily: FONTS.tajawal,
+    color: '#C5A059',
+    fontSize: 12.5,
+    fontWeight: '600',
+  },
+  forgotInlineBtn: {
+    alignItems: 'center',
+    paddingVertical: 4,
+  },
+  forgotHintText: {
+    fontFamily: FONTS.tajawal,
+    color: '#9DB5AC',
+    fontSize: 12.5,
+    lineHeight: 18,
     textAlign: 'center',
   },
 

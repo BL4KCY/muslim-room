@@ -302,6 +302,7 @@ export const POPULAR_RECITERS: PopularReciter[] = [
   },
   {
     id: 'mishary-alafasy',
+    imageUrl: 'https://static.qurancdn.com/images/reciters/6/mishary-rashid-alafasy-profile.jpeg?v=1',
     nameEn: 'Mishary Rashid Alafasy',
     nameAr: 'مشاري راشد العفاسي',
     nationalityEn: 'Kuwait',

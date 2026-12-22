@@ -39,36 +39,9 @@ const SECURE_STORE_CACHED_USER_KEY = 'quran_room_cached_user';
 const SECURE_STORE_LAST_USER_KEY = 'quran_room_last_offline_user';
 
 let mobileAccessToken: string | null = null;
-let mobileServerUrl = 'https://api.quranroom.local/v1';
 
 const MOBILE_DEVICE_UUID = 'rn-mobile-device-7a24f1';
 const MOBILE_APP_VERSION = '1.0.0';
-
-export function getMobileServerUrl(): string {
-  return mobileServerUrl;
-}
-
-export function setMobileServerUrl(rawUrl: string): {
-  valid: boolean;
-  error?: string;
-  sanitizedUrl?: string;
-} {
-  const trimmed = rawUrl.trim();
-  const isHttps = trimmed.startsWith('https://');
-  const isLocal =
-    trimmed.startsWith('http://127.0.0.1') ||
-    trimmed.startsWith('http://localhost') ||
-    trimmed.startsWith('http://10.0.2.2');
-
-  if (!isHttps && !isLocal) {
-    return {
-      valid: false,
-      error: 'Remote backend URLs must use HTTPS (or 127.0.0.1 / 10.0.2.2 for local emulator).',
-    };
-  }
-  mobileServerUrl = trimmed.replace(/\/$/, '');
-  return { valid: true, sanitizedUrl: mobileServerUrl };
-}
 
 export function setMobileAuthToken(token: string | null): void {
   mobileAccessToken = token;
@@ -98,10 +71,17 @@ export async function persistMobileCachedUser(
   if (Platform.OS === 'web') return;
   try {
     if (user && Number.isInteger(user.id) && user.id > 0) {
+      const safeDownloadCount =
+        typeof user.download_count === 'number' &&
+        Number.isInteger(user.download_count) &&
+        user.download_count >= 0
+          ? user.download_count
+          : 0;
       const payload = JSON.stringify({
         id: user.id,
         username: String(user.username || ''),
         maskedEmail: maskEmailMobile(String(user.email || '')),
+        downloadCount: safeDownloadCount,
         isPro: Boolean(
           user.is_pro ||
             user.plan === 'pro' ||
@@ -130,6 +110,7 @@ export async function readLastKnownOfflineUser(): Promise<MobileCurrentUser | nu
       username?: unknown;
       maskedEmail?: unknown;
       isPro?: unknown;
+      downloadCount?: unknown;
     } | null;
     if (
       !parsed ||
@@ -147,7 +128,13 @@ export async function readLastKnownOfflineUser(): Promise<MobileCurrentUser | nu
       email:
         typeof parsed.maskedEmail === 'string' ? parsed.maskedEmail : '***@***',
       is_pro: Boolean(parsed.isPro),
-      plan: parsed.isPro ? 'pro' : 'free',
+      download_count:
+        typeof parsed.downloadCount === 'number' &&
+        Number.isInteger(parsed.downloadCount) &&
+        parsed.downloadCount >= 0
+          ? parsed.downloadCount
+          : 0,
+      plan: parsed.isPro ? 'premium' : 'free',
     };
   } catch {
     return null;
@@ -164,6 +151,7 @@ async function readMobileCachedUser(): Promise<MobileCurrentUser | null> {
       username?: unknown;
       maskedEmail?: unknown;
       isPro?: unknown;
+      downloadCount?: unknown;
     } | null;
     if (
       !parsed ||
@@ -181,7 +169,13 @@ async function readMobileCachedUser(): Promise<MobileCurrentUser | null> {
       email:
         typeof parsed.maskedEmail === 'string' ? parsed.maskedEmail : '***@***',
       is_pro: Boolean(parsed.isPro),
-      plan: parsed.isPro ? 'pro' : 'free',
+      download_count:
+        typeof parsed.downloadCount === 'number' &&
+        Number.isInteger(parsed.downloadCount) &&
+        parsed.downloadCount >= 0
+          ? parsed.downloadCount
+          : 0,
+      plan: parsed.isPro ? 'premium' : 'free',
     };
   } catch {
     return null;
@@ -250,8 +244,39 @@ export interface MobileCurrentUser {
   id: number;
   username: string;
   email: string;
+  picture_url?: string | null;
   plan?: 'free' | 'pro' | 'premium' | string;
   is_pro?: boolean;
+  download_count?: number;
+}
+
+export interface ApiDownloadResponse {
+  download_count: number;
+  remaining: number | null;
+}
+
+/**
+ * Safely reads the `"plan"` claim (`"premium" | "free"`) embedded in `/app`'s JWT payload.
+ */
+export function readMobileJwtPlanClaim(
+  rawToken: string | null = mobileAccessToken
+): 'premium' | 'free' | null {
+  if (!rawToken) return null;
+  try {
+    const parts = rawToken.split('.');
+    if (parts.length !== 3) return null;
+    const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const padLen = (4 - (base64.length % 4)) % 4;
+    const padded = base64 + '='.repeat(padLen);
+    if (typeof globalThis.atob !== 'function') return null;
+    const jsonStr = globalThis.atob(padded);
+    const payload = JSON.parse(jsonStr) as { plan?: unknown } | null;
+    if (payload?.plan === 'premium') return 'premium';
+    if (payload?.plan === 'free') return 'free';
+  } catch {
+    // Ignore malformed base64 payload
+  }
+  return null;
 }
 
 /**
@@ -972,6 +997,43 @@ function getAvatarStorageKey(userId: string): string {
   return `quran_room_avatar_${sanitizeStorageUserId(userId)}`;
 }
 
+function getCustomDisplayNameKey(userId: string): string {
+  return `quran_room_display_name_${sanitizeStorageUserId(userId)}`;
+}
+
+export async function loadMobileCustomDisplayName(
+  userId: string
+): Promise<string | null> {
+  if (Platform.OS === 'web') return null;
+  try {
+    const stored = await SecureStore.getItemAsync(
+      getCustomDisplayNameKey(userId)
+    );
+    const trimmed = stored ? stored.trim() : '';
+    return trimmed.length >= 2 && trimmed.length <= 60 ? trimmed : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function saveMobileCustomDisplayName(
+  userId: string,
+  displayName: string
+): Promise<string> {
+  const cleaned = displayName.trim().replace(/\s+/g, ' ').slice(0, 60);
+  if (cleaned.length < 2) {
+    throw new Error('Display name must be at least 2 characters.');
+  }
+  if (Platform.OS !== 'web') {
+    try {
+      await SecureStore.setItemAsync(getCustomDisplayNameKey(userId), cleaned);
+    } catch {
+      // Ignore keystore write error
+    }
+  }
+  return cleaned;
+}
+
 export async function getSavedMobileAvatarUri(
   userId: string
 ): Promise<string | null> {
@@ -1151,7 +1213,7 @@ async function ensureMobileNotificationPermissions(): Promise<boolean> {
 
   if (Platform.OS === 'android') {
     await Notifications.setNotificationChannelAsync(REMINDER_CHANNEL_ID, {
-      name: 'Quran Room Reminders',
+      name: 'Muslim Room Reminders',
       importance: Notifications.AndroidImportance.HIGH,
       sound: 'default',
       vibrationPattern: [0, 250, 250, 250],
@@ -1294,11 +1356,11 @@ export async function syncMobileNotificationReminders(
       identifier: 'qr-reminder-halaqahs-evening',
       content: {
         title:
-          lang === 'ar' ? 'حلقات التدارس المسائية' : 'Evening Study Circles',
+          lang === 'ar' ? 'مجالس المساء' : 'Evening Majlis',
         body:
           lang === 'ar'
-            ? 'تفقد حلقات التلاوة والتدبر المباشرة النشطة الآن.'
-            : 'Check live Quran study and listening circles starting this evening.',
+            ? 'تفقد المجالس المباشرة النشطة الآن.'
+            : 'Check live Majlis rooms starting this evening.',
         sound: 'default',
       },
       trigger: {
@@ -1325,8 +1387,8 @@ export async function sendTestMobileNotification(
     content: {
       title:
         lang === 'ar'
-          ? 'غرفة القرآن • تنبيه تجريبي'
-          : 'Quran Room • Test Reminder',
+          ? 'غرفة المسلم • تنبيه تجريبي'
+          : 'Muslim Room • Test Reminder',
       body:
         lang === 'ar'
           ? 'تذكيرات التلاوة والأوراد تعمل بنجاح على جهازك.'
@@ -1440,6 +1502,37 @@ export async function clearMobileRecentRecitations(
   } catch {
     // Ignore file delete error
   }
+}
+
+/**
+ * Requests a password reset email for an unauthenticated user on the Login screen
+ * (`POST /api/v1/auth/forgot-password`), returning a masked version of the entered email.
+ */
+export async function requestMobileForgotPasswordByEmail(
+  rawEmail: string
+): Promise<{ maskedEmail: string }> {
+  const trimmed = rawEmail.trim();
+  if (!trimmed || !trimmed.includes('@') || trimmed.length > 254) {
+    throw new Error('Please enter a valid email address.');
+  }
+
+  const platform = Platform.OS === 'ios' ? 'ios' : 'android';
+  const res = await mobileFetch(`${getMobileApiBaseUrl()}/auth/forgot-password`, {
+    method: 'POST',
+    headers: buildMobileHeaders(platform),
+    body: JSON.stringify({ email: trimmed }),
+  });
+  const data = await res.json().catch(() => null);
+  if (!res.ok) {
+    throw new Error(
+      extractMobileApiError(
+        data,
+        `Could not request password reset (HTTP ${res.status})`
+      )
+    );
+  }
+
+  return { maskedEmail: maskEmailMobile(trimmed) };
 }
 
 /**
@@ -1765,10 +1858,33 @@ export function getVoteEventMobile(eventId: number): Promise<ApiVoteEventDetail>
   return mobilePlaylistRequest<ApiVoteEventDetail>('GET', voteEventPathMobile(eventId));
 }
 
+export interface ApiBeaconInput {
+  uuid: string;
+  major: number;
+  minor: number;
+  is_active?: boolean;
+}
+
+export interface ApiBeaconDetection {
+  detected: boolean;
+  beacon: { id: number | null; uuid: string; major: number; minor: number; vote_event_id: number | null } | null;
+  event: { id: number; title: string } | null;
+}
+
+export function detectBeaconMobile(
+  uuid: string,
+  major: number,
+  minor: number
+): Promise<ApiBeaconDetection> {
+  const qs = `uuid=${encodeURIComponent(uuid)}&major=${major}&minor=${minor}`;
+  return mobilePlaylistRequest<ApiBeaconDetection>('GET', `/beacons/detect?${qs}`);
+}
+
 export function createVoteEventMobile(payload: {
   name: string;
   visibility: TrackVoteVisibility;
   vote_license: TrackVoteLicense;
+  beacon?: ApiBeaconInput;
 }): Promise<ApiVoteEventDetail> {
   return mobilePlaylistRequest<ApiVoteEventDetail>('POST', '/trackvote', payload);
 }
@@ -2365,36 +2481,466 @@ function getOfflinePlanSecureKey(userId: string): string {
   return `quran_room_plan_${sanitizeStorageUserId(userId)}`;
 }
 
+function getPremiumSubscriptionSecureKey(userId: string): string {
+  return `quran_room_premium_sub_${sanitizeStorageUserId(userId)}`;
+}
+
+function getBackendDownloadCountSecureKey(userId: string): string {
+  return `quran_room_dl_count_${sanitizeStorageUserId(userId)}`;
+}
+
+export type PremiumPlanTierId = 'monthly' | 'yearly' | 'lifetime';
+
+export interface MobilePremiumPlanOption {
+  id: PremiumPlanTierId;
+  titleEn: string;
+  titleAr: string;
+  priceEn: string;
+  priceAr: string;
+  periodEn: string;
+  periodAr: string;
+  badgeEn: string | null;
+  badgeAr: string | null;
+  descriptionEn: string;
+  descriptionAr: string;
+  durationDays: number | null;
+}
+
+export interface MobilePremiumSubscription {
+  status: 'free' | 'active';
+  planId: PremiumPlanTierId | null;
+  activatedAt: number | null;
+  renewsAt: number | null;
+  referenceCode: string | null;
+  source: 'free' | 'mock_activation' | 'backend';
+}
+
+export const MOCK_PREMIUM_PLANS: readonly MobilePremiumPlanOption[] = [
+  {
+    id: 'monthly',
+    titleEn: 'Monthly Premium',
+    titleAr: 'اشتراك شهري مرن',
+    priceEn: '$0.99',
+    priceAr: '0.99$',
+    periodEn: '/ month',
+    periodAr: '/ شهرياً',
+    badgeEn: null,
+    badgeAr: null,
+    descriptionEn: 'Unlimited offline Quran recitations, flexible monthly renewal.',
+    descriptionAr: 'تحميل غير محدود للتلاوات بدون إنترنت مع تجديد شهري مرن.',
+    durationDays: 30,
+  },
+  {
+    id: 'yearly',
+    titleEn: 'Annual Premium',
+    titleAr: 'اشتراك سنوي (الأوفر)',
+    priceEn: '$1.75',
+    priceAr: '1.75$',
+    periodEn: '/ year',
+    periodAr: '/ سنوياً',
+    badgeEn: 'BEST VALUE • SAVE 37%',
+    badgeAr: 'الأفضل قيمة • وفّر ٣٧٪',
+    descriptionEn: 'Full year of unlimited downloads across all reciters & Riwayat.',
+    descriptionAr: 'عام كامل من التحميل غير المحدود لجميع القراء والروايات.',
+    durationDays: 365,
+  },
+  {
+    id: 'lifetime',
+    titleEn: 'Lifetime Supporter',
+    titleAr: 'عضوية مدى الحياة',
+    priceEn: '$2.65',
+    priceAr: '2.65$',
+    periodEn: 'one-time',
+    periodAr: 'دفعة واحدة',
+    badgeEn: 'LIFETIME ACCESS',
+    badgeAr: 'وصول دائم',
+    descriptionEn: 'Permanent unlimited offline downloads with no recurring renewals.',
+    descriptionAr: 'وصول دائم لتحميل جميع السور بدون إنترنت وبدون أي تجديد.',
+    durationDays: null,
+  },
+] as const;
+
+export const FREE_SUBSCRIPTION_STATE: MobilePremiumSubscription = {
+  status: 'free',
+  planId: null,
+  activatedAt: null,
+  renewsAt: null,
+  referenceCode: null,
+  source: 'free',
+};
+
+function isValidPremiumPlanTierId(val: unknown): val is PremiumPlanTierId {
+  return val === 'monthly' || val === 'yearly' || val === 'lifetime';
+}
+
+export function getPremiumPlanOptionById(
+  planId: PremiumPlanTierId | null | undefined
+): MobilePremiumPlanOption | null {
+  if (!planId) return null;
+  return MOCK_PREMIUM_PLANS.find((p) => p.id === planId) || null;
+}
+
+function generateMockReferenceCode(planId: PremiumPlanTierId): string {
+  const prefix =
+    planId === 'lifetime' ? 'LFT' : planId === 'yearly' ? 'YRL' : 'MTH';
+  const suffix = Math.random().toString(36).slice(2, 8).toUpperCase();
+  return `QR-${prefix}-${suffix}`;
+}
+
+type MobilePremiumListener = (
+  userId: string,
+  subscription: MobilePremiumSubscription
+) => void;
+
+const mobilePremiumListeners = new Set<MobilePremiumListener>();
+
+export function subscribeMobilePremiumChanges(
+  listener: MobilePremiumListener
+): () => void {
+  mobilePremiumListeners.add(listener);
+  return () => {
+    mobilePremiumListeners.delete(listener);
+  };
+}
+
+function notifyMobilePremiumListeners(
+  userId: string,
+  subscription: MobilePremiumSubscription
+): void {
+  for (const listener of mobilePremiumListeners) {
+    try {
+      listener(userId, subscription);
+    } catch {
+      // Ignore subscriber error
+    }
+  }
+}
+
 let inMemoryOfflinePlan: MobileOfflinePlan = 'free';
+let inMemoryPremiumSubscription: MobilePremiumSubscription =
+  FREE_SUBSCRIPTION_STATE;
+let inMemoryBackendDownloadCount = 0;
 let inMemoryOfflineDownloads: MobileOfflineDownload[] = [];
+
+type MobileDownloadCountListener = (userId: string, count: number) => void;
+const mobileDownloadCountListeners = new Set<MobileDownloadCountListener>();
+
+export function subscribeMobileDownloadCountChanges(
+  listener: MobileDownloadCountListener
+): () => void {
+  mobileDownloadCountListeners.add(listener);
+  return () => {
+    mobileDownloadCountListeners.delete(listener);
+  };
+}
+
+function notifyMobileDownloadCountListeners(userId: string, count: number): void {
+  for (const listener of mobileDownloadCountListeners) {
+    try {
+      listener(userId, count);
+    } catch {
+      // Ignore subscriber error
+    }
+  }
+}
+
+export async function loadMobileBackendDownloadCount(
+  userId: string,
+  initialFromUser?: number
+): Promise<number> {
+  const safeInitial =
+    typeof initialFromUser === 'number' &&
+    Number.isInteger(initialFromUser) &&
+    initialFromUser >= 0
+      ? initialFromUser
+      : 0;
+
+  if (Platform.OS === 'web') {
+    inMemoryBackendDownloadCount = Math.max(
+      inMemoryBackendDownloadCount,
+      safeInitial
+    );
+    return inMemoryBackendDownloadCount;
+  }
+
+  try {
+    const raw = await SecureStore.getItemAsync(
+      getBackendDownloadCountSecureKey(userId)
+    );
+    const parsed = raw !== null ? Number(raw) : 0;
+    const storedCount =
+      Number.isInteger(parsed) && parsed >= 0 ? parsed : 0;
+    const best = Math.max(storedCount, safeInitial);
+    if (best !== storedCount) {
+      await SecureStore.setItemAsync(
+        getBackendDownloadCountSecureKey(userId),
+        String(best)
+      );
+    }
+    return best;
+  } catch {
+    return safeInitial;
+  }
+}
+
+export async function saveMobileBackendDownloadCount(
+  userId: string,
+  count: number
+): Promise<void> {
+  const safeCount =
+    Number.isInteger(count) && count >= 0 ? count : 0;
+  if (Platform.OS === 'web') {
+    inMemoryBackendDownloadCount = safeCount;
+    notifyMobileDownloadCountListeners(userId, safeCount);
+    return;
+  }
+  try {
+    await SecureStore.setItemAsync(
+      getBackendDownloadCountSecureKey(userId),
+      String(safeCount)
+    );
+  } catch {
+    // Ignore keystore write error
+  }
+  notifyMobileDownloadCountListeners(userId, safeCount);
+}
+
+/**
+ * Calls FastAPI's `POST /api/v1/users/me/downloads` to consume a download slot
+ * and retrieve `{ download_count, remaining }` (`remaining === null` when `is_pro` is true).
+ */
+export async function consumeMobileDownloadSlot(
+  userId: string
+): Promise<
+  | { status: 'allowed'; data: ApiDownloadResponse }
+  | { status: 'limit_reached' }
+  | { status: 'skipped_offline_or_unauth' }
+> {
+  if (!mobileAccessToken || isMobileCurrentlyOffline()) {
+    return { status: 'skipped_offline_or_unauth' };
+  }
+  const platform = Platform.OS === 'ios' ? 'ios' : 'android';
+  try {
+    const res = await mobileFetch(`${getMobileApiBaseUrl()}/users/me/downloads`, {
+      method: 'POST',
+      headers: buildMobileHeaders(platform),
+    });
+
+    if (res.status === 403) {
+      await saveMobileBackendDownloadCount(userId, FREE_OFFLINE_SURAH_LIMIT);
+      return { status: 'limit_reached' };
+    }
+    if (!res.ok) {
+      return { status: 'skipped_offline_or_unauth' };
+    }
+
+    const body = (await res.json().catch(() => null)) as {
+      download_count?: unknown;
+      remaining?: unknown;
+    } | null;
+    const downloadCount =
+      typeof body?.download_count === 'number' &&
+      Number.isInteger(body.download_count) &&
+      body.download_count >= 0
+        ? body.download_count
+        : 0;
+    const remaining =
+      body?.remaining === null
+        ? null
+        : typeof body?.remaining === 'number' && Number.isFinite(body.remaining)
+          ? Math.max(0, Math.floor(body.remaining))
+          : null;
+
+    await saveMobileBackendDownloadCount(userId, downloadCount);
+    return {
+      status: 'allowed',
+      data: { download_count: downloadCount, remaining },
+    };
+  } catch {
+    return { status: 'skipped_offline_or_unauth' };
+  }
+}
+
+export async function loadMobilePremiumSubscription(
+  userId: string,
+  backendIsPro?: boolean
+): Promise<MobilePremiumSubscription> {
+  if (backendIsPro || readMobileJwtPlanClaim() === 'premium') {
+    return {
+      status: 'active',
+      planId: 'yearly',
+      activatedAt: null,
+      renewsAt: null,
+      referenceCode: 'QR-BACKEND-PRO',
+      source: 'backend',
+    };
+  }
+
+  if (Platform.OS === 'web') {
+    if (
+      inMemoryPremiumSubscription.status === 'active' &&
+      inMemoryPremiumSubscription.renewsAt !== null &&
+      inMemoryPremiumSubscription.renewsAt <= Date.now()
+    ) {
+      inMemoryPremiumSubscription = FREE_SUBSCRIPTION_STATE;
+      inMemoryOfflinePlan = 'free';
+    }
+    return inMemoryPremiumSubscription;
+  }
+
+  try {
+    const rawSub = await SecureStore.getItemAsync(
+      getPremiumSubscriptionSecureKey(userId)
+    );
+    if (rawSub) {
+      const parsed = JSON.parse(rawSub) as Partial<MobilePremiumSubscription> | null;
+      if (
+        parsed &&
+        parsed.status === 'active' &&
+        isValidPremiumPlanTierId(parsed.planId)
+      ) {
+        const renewsAt =
+          typeof parsed.renewsAt === 'number' && Number.isFinite(parsed.renewsAt)
+            ? parsed.renewsAt
+            : null;
+        if (renewsAt !== null && renewsAt <= Date.now()) {
+          await SecureStore.deleteItemAsync(
+            getPremiumSubscriptionSecureKey(userId)
+          );
+          await SecureStore.setItemAsync(getOfflinePlanSecureKey(userId), 'free');
+          return FREE_SUBSCRIPTION_STATE;
+        }
+        return {
+          status: 'active',
+          planId: parsed.planId,
+          activatedAt:
+            typeof parsed.activatedAt === 'number' &&
+            Number.isFinite(parsed.activatedAt)
+              ? parsed.activatedAt
+              : Date.now(),
+          renewsAt,
+          referenceCode:
+            typeof parsed.referenceCode === 'string' && parsed.referenceCode
+              ? parsed.referenceCode
+              : generateMockReferenceCode(parsed.planId),
+          source: 'mock_activation',
+        };
+      }
+      if (parsed && parsed.status === 'free') {
+        return FREE_SUBSCRIPTION_STATE;
+      }
+    }
+
+    // Upgrade legacy `'pro'` flag if previously stored
+    const legacyPlan = await SecureStore.getItemAsync(
+      getOfflinePlanSecureKey(userId)
+    );
+    if (legacyPlan === 'pro') {
+      const upgraded = await activateMobilePremiumMock(userId, 'yearly');
+      return upgraded;
+    }
+  } catch {
+    // Fail closed to free plan on corrupted storage
+  }
+
+  return FREE_SUBSCRIPTION_STATE;
+}
+
+export async function isMobileUserPremium(
+  userId: string,
+  backendIsPro?: boolean
+): Promise<boolean> {
+  const sub = await loadMobilePremiumSubscription(userId, backendIsPro);
+  return sub.status === 'active';
+}
+
+export async function activateMobilePremiumMock(
+  userId: string,
+  planId: PremiumPlanTierId
+): Promise<MobilePremiumSubscription> {
+  const safePlanId: PremiumPlanTierId = isValidPremiumPlanTierId(planId)
+    ? planId
+    : 'yearly';
+  const planOption =
+    getPremiumPlanOptionById(safePlanId) || MOCK_PREMIUM_PLANS[1];
+  const now = Date.now();
+  const renewsAt =
+    planOption.durationDays !== null
+      ? now + planOption.durationDays * 24 * 60 * 60 * 1000
+      : null;
+
+  const nextSub: MobilePremiumSubscription = {
+    status: 'active',
+    planId: safePlanId,
+    activatedAt: now,
+    renewsAt,
+    referenceCode: generateMockReferenceCode(safePlanId),
+    source: 'mock_activation',
+  };
+
+  if (Platform.OS === 'web') {
+    inMemoryPremiumSubscription = nextSub;
+    inMemoryOfflinePlan = 'pro';
+    notifyMobilePremiumListeners(userId, nextSub);
+    return nextSub;
+  }
+
+  try {
+    await SecureStore.setItemAsync(
+      getPremiumSubscriptionSecureKey(userId),
+      JSON.stringify(nextSub)
+    );
+    await SecureStore.setItemAsync(getOfflinePlanSecureKey(userId), 'pro');
+  } catch {
+    // Ignore keystore write error
+  }
+
+  notifyMobilePremiumListeners(userId, nextSub);
+  return nextSub;
+}
+
+export async function cancelMobilePremiumMock(
+  userId: string
+): Promise<MobilePremiumSubscription> {
+  const freeSub: MobilePremiumSubscription = { ...FREE_SUBSCRIPTION_STATE };
+
+  if (Platform.OS === 'web') {
+    inMemoryPremiumSubscription = freeSub;
+    inMemoryOfflinePlan = 'free';
+    notifyMobilePremiumListeners(userId, freeSub);
+    return freeSub;
+  }
+
+  try {
+    await SecureStore.setItemAsync(
+      getPremiumSubscriptionSecureKey(userId),
+      JSON.stringify(freeSub)
+    );
+    await SecureStore.setItemAsync(getOfflinePlanSecureKey(userId), 'free');
+  } catch {
+    // Ignore keystore write error
+  }
+
+  notifyMobilePremiumListeners(userId, freeSub);
+  return freeSub;
+}
 
 export async function loadMobileUserPlan(
   userId: string,
   backendIsPro?: boolean
 ): Promise<MobileOfflinePlan> {
-  if (backendIsPro) return 'pro';
-  if (Platform.OS === 'web') return inMemoryOfflinePlan;
-  try {
-    const stored = await SecureStore.getItemAsync(getOfflinePlanSecureKey(userId));
-    return stored === 'pro' ? 'pro' : 'free';
-  } catch {
-    return 'free';
-  }
+  const premium = await isMobileUserPremium(userId, backendIsPro);
+  return premium ? 'pro' : 'free';
 }
 
 export async function saveMobileUserPlan(
   userId: string,
   plan: MobileOfflinePlan
 ): Promise<void> {
-  const normalized: MobileOfflinePlan = plan === 'pro' ? 'pro' : 'free';
-  if (Platform.OS === 'web') {
-    inMemoryOfflinePlan = normalized;
-    return;
-  }
-  try {
-    await SecureStore.setItemAsync(getOfflinePlanSecureKey(userId), normalized);
-  } catch {
-    // Ignore keystore write error
+  if (plan === 'pro') {
+    await activateMobilePremiumMock(userId, 'yearly');
+  } else {
+    await cancelMobilePremiumMock(userId);
   }
 }
 
@@ -2551,8 +3097,19 @@ export async function downloadMobileSurahOffline(params: {
     return { item: alreadyDownloaded, allDownloads: existing };
   }
 
-  // Enforce 3-Surah limit for Free users; Pro users get unlimited downloads
-  if (!isPro && existing.length >= FREE_OFFLINE_SURAH_LIMIT) {
+  // Check active Premium status (backend `is_pro` / JWT `plan === "premium"` / mock subscription)
+  const subscription = await loadMobilePremiumSubscription(userId, isPro);
+  const verifiedPremium = Boolean(isPro) || subscription.status === 'active';
+  const backendUsedCount = await loadMobileBackendDownloadCount(userId);
+  const effectiveUsedCount = Math.max(existing.length, backendUsedCount);
+
+  if (!verifiedPremium && effectiveUsedCount >= FREE_OFFLINE_SURAH_LIMIT) {
+    throw new OfflineDownloadLimitError(FREE_OFFLINE_SURAH_LIMIT);
+  }
+
+  // Register download slot with FastAPI `POST /api/v1/users/me/downloads`
+  const slotResult = await consumeMobileDownloadSlot(userId);
+  if (slotResult.status === 'limit_reached' && !verifiedPremium) {
     throw new OfflineDownloadLimitError(FREE_OFFLINE_SURAH_LIMIT);
   }
 
@@ -2670,27 +3227,3 @@ export async function removeMobileOfflineDownload(
   return remaining;
 }
 
-export async function clearAllMobileOfflineDownloads(
-  userId: string
-): Promise<void> {
-  if (Platform.OS === 'web') {
-    inMemoryOfflineDownloads = [];
-    return;
-  }
-  try {
-    const userDir = getOfflineUserDirectory(userId);
-    if (userDir.exists) {
-      userDir.delete();
-    }
-  } catch {
-    // Ignore directory removal error
-  }
-  try {
-    const manifest = getOfflineManifestFile(userId);
-    if (manifest.exists) {
-      manifest.delete();
-    }
-  } catch {
-    // Ignore manifest removal error
-  }
-}

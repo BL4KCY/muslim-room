@@ -8,6 +8,7 @@ from app.core.rate_limit import make_rate_limit
 from app.dependences import SessionDep
 from app.modules.users.model import User
 from app.modules.users.schema import (
+  DownloadResponse,
   PasswordChangeRequest,
   UserResponse,
   UserUpdate,
@@ -15,6 +16,7 @@ from app.modules.users.schema import (
 )
 from app.modules.users.service import (
   change_password,
+  consume_download,
   get_current_user,
   update_profile,
   verify_email_code,
@@ -35,6 +37,12 @@ def my_profile(
 ) -> UserResponse:
   return current_user
 
+@router.post("/me/downloads", response_model=DownloadResponse)
+def register_download(
+  current_user: Annotated[User, Depends(get_current_active_user)],
+  session: SessionDep,
+) -> DownloadResponse:
+  return consume_download(current_user, session)
 
 @router.patch("/me", response_model=UserResponse)
 def update_my_profile(

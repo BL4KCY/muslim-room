@@ -4,7 +4,7 @@ export const TRANSLATIONS = {
   en: {
     dir: 'ltr' as const,
     langToggle: 'العربية',
-    appName: 'Quran Room',
+    appName: 'Muslim Room',
     appTagline: 'Serene Quran Recitation & Listening Sanctuary',
     // Landing Page Topbar (matching reference layout)
     navHome: 'Home',
@@ -83,7 +83,7 @@ export const TRANSLATIONS = {
   ar: {
     dir: 'rtl' as const,
     langToggle: 'English',
-    appName: 'غرفة القرآن',
+    appName: 'غرفة المسلم',
     appTagline: 'واحة السكينة لتلاوة واستماع القرآن الكريم',
     // Landing Page Topbar
     navHome: 'الرئيسية',

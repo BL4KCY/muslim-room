@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { useNearbyMajlis } from '../services/useNearbyMajlis';
 import {
   View,
   Text,
@@ -18,14 +19,16 @@ import {
   useAudioPlayerStatus,
   setAudioModeAsync,
 } from 'expo-audio';
-import { COLORS, FONTS } from '../theme/colors';
+import { FONTS } from '../theme/colors';
 import { MobileUser } from './AuthScreen';
 import {
   ApiPlaylistDetail,
   ApiVoteEventSummary,
   FREE_OFFLINE_SURAH_LIMIT,
+  FREE_SUBSCRIPTION_STATE,
   MobileOfflineDownload,
   MobileOfflinePlan,
+  MobilePremiumSubscription,
   MobileRecentRecitation,
   MobileSearchHistoryItem,
   OfflineDownloadLimitError,
@@ -34,10 +37,13 @@ import {
   clearMobileSession,
   downloadMobileSurahOffline,
   getSavedMobileAvatarUri,
+  isMobileUserPremium,
   listPlaylistDetailsMobile,
   listVoteEventsMobile,
+  loadMobileBackendDownloadCount,
   loadMobileFavoriteReciterId,
   loadMobileOfflineDownloads,
+  loadMobilePremiumSubscription,
   loadMobileRecentRecitations,
   loadMobileSearchHistory,
   loadMobileUserPlan,
@@ -45,7 +51,10 @@ import {
   recordMobileSearchHistoryItem,
   removeMobileSearchHistoryItem,
   saveMobileUserPlan,
+  subscribeMobileDownloadCountChanges,
+  subscribeMobilePremiumChanges,
 } from '../services/api';
+import { PremiumActivationModal } from '../components/PremiumActivationModal';
 import {
   ALL_QURAN_SURAHS,
   FAMOUS_RECITERS,
@@ -73,7 +82,6 @@ import { OfflineScreen } from './OfflineScreen';
 import {
   SearchIcon,
   CommunityIcon,
-  PlayShortcutIcon,
   NavHomeIcon,
   NavPlaylistIcon,
   NavCommunityIcon,
@@ -92,7 +100,6 @@ import {
   QuranBookIcon,
   DownloadIcon,
   DownloadedCheckIcon,
-  CrownProIcon,
 } from '../components/HomeIcons';
 
 const MUSLIM_AVATAR = require('../../assets/young.png');
@@ -114,6 +121,7 @@ interface HomeScreenProps {
   lang: MobileLanguage;
   onToggleLang: () => void;
   user: MobileUser;
+  onUpdateUser?: (patch: Partial<MobileUser>) => void;
   onLogout: () => void;
 }
 
@@ -132,6 +140,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   lang,
   onToggleLang,
   user,
+  onUpdateUser,
   onLogout,
 }) => {
   const t = MOBILE_TRANSLATIONS[lang];
@@ -184,8 +193,14 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   const [offlineDownloads, setOfflineDownloads] = useState<
     MobileOfflineDownload[]
   >([]);
+  const [backendDownloadCount, setBackendDownloadCount] = useState<number>(
+    user.downloadCount ?? 0
+  );
   const [userPlan, setUserPlan] = useState<MobileOfflinePlan>(
     user.isPro ? 'pro' : 'free'
+  );
+  const [premiumSub, setPremiumSub] = useState<MobilePremiumSubscription>(
+    FREE_SUBSCRIPTION_STATE
   );
   const [downloadingSurahKey, setDownloadingSurahKey] = useState<string | null>(
     null
@@ -193,7 +208,10 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   const [homeToast, setHomeToast] = useState<string | null>(null);
   const [isHomeUpgradeOpen, setIsHomeUpgradeOpen] = useState<boolean>(false);
 
-  const isProUser = userPlan === 'pro' || Boolean(user.isPro);
+  const isProUser =
+    premiumSub.status === 'active' ||
+    userPlan === 'pro' ||
+    Boolean(user.isPro);
 
   const downloadedMapByKey = useMemo(() => {
     const map = new Map<string, MobileOfflineDownload>();
@@ -238,13 +256,37 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     loadMobileUserPlan(user.id, user.isPro).then((plan) => {
       if (!cancelled) setUserPlan(plan);
     });
+    loadMobilePremiumSubscription(user.id, user.isPro).then((sub) => {
+      if (!cancelled) {
+        setPremiumSub(sub);
+        setUserPlan(sub.status === 'active' ? 'pro' : 'free');
+      }
+    });
     loadMobileOfflineDownloads(user.id).then((items) => {
       if (!cancelled) setOfflineDownloads(items);
     });
+    loadMobileBackendDownloadCount(user.id, user.downloadCount).then((cnt) => {
+      if (!cancelled) setBackendDownloadCount(cnt);
+    });
+    const unsubPremium = subscribeMobilePremiumChanges((changedId, sub) => {
+      if (!cancelled && changedId === user.id) {
+        setPremiumSub(sub);
+        setUserPlan(sub.status === 'active' ? 'pro' : 'free');
+      }
+    });
+    const unsubDlCount = subscribeMobileDownloadCountChanges(
+      (changedId, cnt) => {
+        if (!cancelled && changedId === user.id) {
+          setBackendDownloadCount(cnt);
+        }
+      }
+    );
     return () => {
       cancelled = true;
+      unsubPremium();
+      unsubDlCount();
     };
-  }, [user.id, user.isPro]);
+  }, [user.id, user.isPro, user.downloadCount]);
 
   useEffect(() => {
     if (activeTab !== 'home') {
@@ -363,9 +405,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   };
 
   const handleToggleProPlanFromProfile = async () => {
-    const nextPlan: MobileOfflinePlan = isProUser ? 'free' : 'pro';
-    setUserPlan(nextPlan);
-    await saveMobileUserPlan(user.id, nextPlan);
+    const sub = await loadMobilePremiumSubscription(user.id, user.isPro);
+    setPremiumSub(sub);
+    setUserPlan(sub.status === 'active' ? 'pro' : 'free');
   };
 
   const handleQuickDownloadCatalogSurah = async (
@@ -392,7 +434,13 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
 
     if (downloadingSurahKey) return;
 
-    if (!isProUser && offlineDownloads.length >= FREE_OFFLINE_SURAH_LIMIT) {
+    const verifiedPremium =
+      isProUser || (await isMobileUserPremium(user.id, user.isPro));
+    const effectiveUsedCount = Math.max(
+      offlineDownloads.length,
+      backendDownloadCount
+    );
+    if (!verifiedPremium && effectiveUsedCount >= FREE_OFFLINE_SURAH_LIMIT) {
       setIsHomeUpgradeOpen(true);
       return;
     }
@@ -609,9 +657,35 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   };
 
   const isRtl = t.isRtl;
+  const { nearby: nearbyMajlis, dismiss: dismissNearbyMajlis } =
+    useNearbyMajlis(true);
 
   return (
     <View style={styles.screen}>
+      {nearbyMajlis && activeTab !== 'community' && (
+        <View style={styles.nearbyMajlisBanner}>
+          <TouchableOpacity
+            style={{ flex: 1 }}
+            activeOpacity={0.85}
+            onPress={() => {
+              setSelectedCommunityEventId(nearbyMajlis.eventId);
+              setActiveTab('community');
+              dismissNearbyMajlis();
+            }}
+          >
+            <Text style={styles.nearbyMajlisTitle}>
+              {lang === 'ar' ? 'أنت قرب مجلس' : 'You are near a Majlis'}
+            </Text>
+            <Text style={styles.nearbyMajlisName} numberOfLines={1}>
+              {nearbyMajlis.title} ·{' '}
+              {lang === 'ar' ? 'اضغط للانضمام' : 'Tap to open'}
+            </Text>
+          </TouchableOpacity>
+          <TouchableOpacity onPress={dismissNearbyMajlis} hitSlop={10}>
+            <Text style={styles.nearbyMajlisClose}>✕</Text>
+          </TouchableOpacity>
+        </View>
+      )}
       {homeToast && (
         <View style={styles.homeFloatingToast}>
           <Text style={styles.homeFloatingToastText}>{homeToast}</Text>
@@ -637,11 +711,18 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             onBackToHome={() => setActiveTab('home')}
             onOpenPlaylist={handleOpenPlaylist}
             onOpenOfflineMode={() => setIsProfileOfflineOpen(true)}
-            offlineDownloadsCount={offlineDownloads.length}
+            offlineDownloadsCount={
+              isProUser
+                ? offlineDownloads.length
+                : Math.max(offlineDownloads.length, backendDownloadCount)
+            }
             userPlan={userPlan}
             onToggleProPlan={() => void handleToggleProPlanFromProfile()}
             avatarUri={avatarUri}
             onAvatarChange={setAvatarUri}
+            onDisplayNameChange={(newName) =>
+              onUpdateUser?.({ displayName: newName })
+            }
             favoriteReciterId={favoriteReciterId}
             onFavoriteReciterChange={setFavoriteReciterId}
             initialOpenGeneralSettings={openSettingsOnProfileMount}
@@ -664,6 +745,11 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           user={user}
           onBackToHome={() => setActiveTab('home')}
           initialSelectedPlaylistId={selectedPlaylistId}
+          isPremiumUser={isProUser}
+          offlineDownloads={offlineDownloads}
+          backendDownloadCount={backendDownloadCount}
+          onDownloadsChanged={setOfflineDownloads}
+          onRequestPremiumActivation={() => setIsHomeUpgradeOpen(true)}
         />
       ) : activePageReciter ? (
         /* ================= FULL RECITER PAGE (Mirrors Web Reciter View) ================= */
@@ -1443,7 +1529,13 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             >
               <View style={styles.homeAvatarRing}>
                 <Image
-                  source={avatarUri ? { uri: avatarUri } : MUSLIM_AVATAR}
+                  source={
+                    avatarUri
+                      ? { uri: avatarUri }
+                      : user.pictureUrl
+                        ? { uri: user.pictureUrl }
+                        : MUSLIM_AVATAR
+                  }
                   style={styles.homeAvatarImage}
                   resizeMode="cover"
                 />
@@ -2390,79 +2482,36 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         </TouchableOpacity>
       </Modal>
 
-      {/* ================= PRO UPGRADE MODAL WHEN 3-SURAH FREE LIMIT IS REACHED ================= */}
-      <Modal
+      {/* ================= STRUCTURED PREMIUM ACTIVATION MODAL ================= */}
+      <PremiumActivationModal
         visible={isHomeUpgradeOpen}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setIsHomeUpgradeOpen(false)}
-      >
-        <View style={styles.surahPopupBackdrop}>
-          <View style={styles.homeUpgradeCard}>
-            <View style={styles.homeUpgradeIconCircle}>
-              <CrownProIcon size={26} color="#F0CE63" />
-            </View>
-            <Text style={styles.homeUpgradeTitle}>
-              {lang === 'ar'
-                ? 'وصلت إلى حد التحميل المجاني (٣ سور)'
-                : '3-Surah Free Limit Reached'}
-            </Text>
-            <Text style={styles.homeUpgradeDesc}>
-              {lang === 'ar'
-                ? 'يمكنك تحميل حتى ٣ سور في الخطة المجانية. قم بالترقية إلى اشتراك Pro المدفوع لتحميل عدد غير محدود من السور للاستماع بدون إنترنت.'
-                : 'Free users can download up to 3 Surahs for offline listening. Upgrade to Pro for unlimited offline Surah downloads.'}
-            </Text>
-
-            <TouchableOpacity
-              style={[styles.homeUpgradePrimaryBtn, isRtl && styles.rtlRow]}
-              onPress={() => {
-                void handleUpgradeToPro();
-                setIsHomeUpgradeOpen(false);
-                showHomeToast(
-                  lang === 'ar'
-                    ? 'تم تفعيل اشتراك Pro — تحميل السور الآن غير محدود!'
-                    : 'Pro plan activated — unlimited offline downloads unlocked!'
-                );
-              }}
-              activeOpacity={0.85}
-            >
-              <CrownProIcon size={16} color="#061713" />
-              <Text style={styles.homeUpgradePrimaryBtnText}>
-                {lang === 'ar'
-                  ? 'الترقية إلى Pro (غير محدود)'
-                  : 'Upgrade to Pro — Unlimited'}
-              </Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={styles.homeUpgradeSecondaryBtn}
-              onPress={() => {
-                setIsHomeUpgradeOpen(false);
-                setSelectedPopupSurah(null);
-                setActivePageReciter(null);
-                setIsProfileOfflineOpen(true);
-                setActiveTab('profile');
-              }}
-              activeOpacity={0.8}
-            >
-              <Text style={styles.homeUpgradeSecondaryBtnText}>
-                {lang === 'ar'
-                  ? 'إدارة التحميلات الحالية'
-                  : 'Manage Downloaded Surahs'}
-              </Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              onPress={() => setIsHomeUpgradeOpen(false)}
-              style={{ paddingVertical: 6 }}
-            >
-              <Text style={styles.homeUpgradeCancelText}>
-                {lang === 'ar' ? 'إغلاق' : 'Close'}
-              </Text>
-            </TouchableOpacity>
-          </View>
-        </View>
-      </Modal>
+        lang={lang}
+        userId={user.id}
+        currentSubscription={premiumSub}
+        downloadedCount={Math.max(
+          offlineDownloads.length,
+          backendDownloadCount
+        )}
+        triggerReason="download_limit"
+        onClose={() => setIsHomeUpgradeOpen(false)}
+        onSubscriptionUpdated={(next) => {
+          setPremiumSub(next);
+          setUserPlan(next.status === 'active' ? 'pro' : 'free');
+          if (next.status === 'active') {
+            showHomeToast(
+              lang === 'ar'
+                ? 'تم تفعيل عضوية Premium — تحميل التلاوات الآن غير محدود!'
+                : 'Premium activated — unlimited offline downloads unlocked!'
+            );
+          }
+        }}
+        onOpenOfflineDownloads={() => {
+          setSelectedPopupSurah(null);
+          setActivePageReciter(null);
+          setIsProfileOfflineOpen(true);
+          setActiveTab('profile');
+        }}
+      />
 
       {/* Bottom: Clean Bottom Navigation Bar with 4 Minimalist Icons Evenly Spaced */}
       <View style={styles.bottomNav}>
@@ -3798,6 +3847,25 @@ const styles = StyleSheet.create({
   },
 
   /* Clean Bottom Navigation Bar */
+  nearbyMajlisBanner: {
+    position: 'absolute',
+    top: Platform.OS === 'android' ? 40 : 56,
+    left: 16,
+    right: 16,
+    zIndex: 50,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    backgroundColor: '#12352B',
+    borderWidth: 1,
+    borderColor: '#D4AF37',
+    borderRadius: 16,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+  },
+  nearbyMajlisTitle: { color: '#D4AF37', fontSize: 13, fontWeight: '700' },
+  nearbyMajlisName: { color: '#D4E2DC', fontSize: 12, marginTop: 2 },
+  nearbyMajlisClose: { color: '#D4E2DC', fontSize: 16 },
   bottomNav: {
     flexDirection: 'row',
     justifyContent: 'space-around',

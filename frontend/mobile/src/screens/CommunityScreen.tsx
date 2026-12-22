@@ -15,6 +15,11 @@ import {
   useAudioPlayer,
   useAudioPlayerStatus,
 } from 'expo-audio';
+import {
+  DEFAULT_BEACON_UUID,
+  isValidBeaconNumber,
+  isValidBeaconUuid,
+} from '../services/beacons';
 import { FONTS } from '../theme/colors';
 import { MobileUser } from './AuthScreen';
 import { MobileLanguage, MOBILE_TRANSLATIONS } from '../i18n/translations';
@@ -151,6 +156,10 @@ export const CommunityScreen: React.FC<CommunityScreenProps> = ({
   const [newRoomLicense, setNewRoomLicense] =
     useState<TrackVoteLicense>('everyone');
   const [includeStarterTrack, setIncludeStarterTrack] = useState(true);
+  const [useBeacon, setUseBeacon] = useState(false);
+  const [beaconUuid, setBeaconUuid] = useState(DEFAULT_BEACON_UUID);
+  const [beaconMajor, setBeaconMajor] = useState('1');
+  const [beaconMinor, setBeaconMinor] = useState('1');
   const [createTab, setCreateTab] = useState<'surah' | 'reciter'>('surah');
   const [createSurahNumber, setCreateSurahNumber] = useState<number>(18);
   const [createReciterId, setCreateReciterId] = useState<string>(
@@ -230,7 +239,7 @@ export const CommunityScreen: React.FC<CommunityScreenProps> = ({
               ? err.message
               : lang === 'ar'
                 ? 'تعذر تحميل حلقات المجتمع'
-                : 'Could not load community circles.'
+                : 'Could not load Majlis rooms.'
           );
         }
       } finally {
@@ -696,12 +705,36 @@ export const CommunityScreen: React.FC<CommunityScreenProps> = ({
         ? `حلقة تدارس سورة ${createSurahObj.nameAr}`
         : `Surah ${createSurahObj.nameEn} Circle`);
 
+    if (
+      useBeacon &&
+      (!isValidBeaconUuid(beaconUuid) ||
+        !isValidBeaconNumber(beaconMajor) ||
+        !isValidBeaconNumber(beaconMinor))
+    ) {
+      showToast(
+        lang === 'ar'
+          ? 'بيانات الإشارة غير صحيحة (UUID، من 0 إلى 65535)'
+          : 'Invalid iBeacon: check the UUID and major/minor (0–65535).'
+      );
+      return;
+    }
+
     setIsCreatingRoom(true);
     try {
       let detail = await createVoteEventMobile({
         name: cleanName.slice(0, 100),
         visibility: newRoomVisibility,
         vote_license: newRoomLicense,
+        ...(useBeacon
+          ? {
+              beacon: {
+                uuid: beaconUuid.trim().toLowerCase(),
+                major: Number(beaconMajor),
+                minor: Number(beaconMinor),
+                is_active: true,
+              },
+            }
+          : {}),
       });
 
       if (includeStarterTrack) {
@@ -723,6 +756,7 @@ export const CommunityScreen: React.FC<CommunityScreenProps> = ({
 
       setIsCreateModalOpen(false);
       setNewRoomName('');
+      setUseBeacon(false);
       await loadEventsList(true);
       applyOpenedDetail(detail, true);
     } catch (err) {
@@ -2698,6 +2732,63 @@ export const CommunityScreen: React.FC<CommunityScreenProps> = ({
                     </View>
                   </TouchableOpacity>
                 </View>
+              </View>
+
+              {/* Optional iBeacon */}
+              <View style={styles.inputGroup}>
+                <TouchableOpacity
+                  style={[styles.starterToggleRow, isRtl && styles.rtlRow]}
+                  onPress={() => setUseBeacon((p) => !p)}
+                >
+                  <View
+                    style={[
+                      styles.starterCheckbox,
+                      useBeacon && styles.starterCheckboxChecked,
+                    ]}
+                  >
+                    {useBeacon && <CheckSmallIcon size={14} color="#0A221C" />}
+                  </View>
+                  <Text style={styles.starterToggleLabel}>
+                    {lang === 'ar'
+                      ? 'استخدام إشارة iBeacon لهذا المجلس'
+                      : 'Use an iBeacon for this Majlis'}
+                  </Text>
+                </TouchableOpacity>
+                {useBeacon && (
+                  <>
+                    <Text style={styles.inputLabel}>UUID</Text>
+                    <TextInput
+                      style={[styles.textInput, { marginBottom: 8 }]}
+                      value={beaconUuid}
+                      onChangeText={setBeaconUuid}
+                      autoCapitalize="none"
+                      autoCorrect={false}
+                      placeholderTextColor="#6B8E7C"
+                    />
+                    <View style={{ flexDirection: 'row', gap: 8 }}>
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.inputLabel}>Major</Text>
+                        <TextInput
+                          style={styles.textInput}
+                          value={beaconMajor}
+                          onChangeText={setBeaconMajor}
+                          keyboardType="number-pad"
+                          maxLength={5}
+                        />
+                      </View>
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.inputLabel}>Minor</Text>
+                        <TextInput
+                          style={styles.textInput}
+                          value={beaconMinor}
+                          onChangeText={setBeaconMinor}
+                          keyboardType="number-pad"
+                          maxLength={5}
+                        />
+                      </View>
+                    </View>
+                  </>
+                )}
               </View>
 
               {/* Optional Opening Surah */}

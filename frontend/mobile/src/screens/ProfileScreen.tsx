@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   View,
   Text,
@@ -17,32 +17,41 @@ import {
   useAudioPlayerStatus,
   setAudioModeAsync,
 } from 'expo-audio';
-import { COLORS, FONTS } from '../theme/colors';
+import { FONTS } from '../theme/colors';
 import { MobileUser } from './AuthScreen';
 import {
   ApiPlaylistDetail,
   DEFAULT_MOBILE_NOTIFICATION_PREFS,
   FREE_OFFLINE_SURAH_LIMIT,
+  FREE_SUBSCRIPTION_STATE,
   MobileNotificationPrefs,
   MobileOfflinePlan,
+  MobilePremiumSubscription,
   MobileRecentRecitation,
   clearMobileRecentRecitations,
   clearMobileSession,
   clearSavedMobileAvatar,
+  getPremiumPlanOptionById,
   getSavedMobileAvatarUri,
   leavePlaylistMobile,
   listPlaylistDetailsMobile,
+  loadMobileCustomDisplayName,
   loadMobileFavoriteReciterId,
   loadMobileNotificationPrefs,
+  loadMobilePremiumSubscription,
   loadMobileRecentRecitations,
   pickAndPersistMobileAvatar,
   recordMobileRecentRecitation,
   requestMobilePasswordResetForCurrentUser,
+  saveMobileCustomDisplayName,
   saveMobileFavoriteReciterId,
   sendTestMobileNotification,
   submitMobilePasswordReset,
+  subscribeMobilePremiumChanges,
   syncMobileNotificationReminders,
 } from '../services/api';
+import { PremiumActivationModal } from '../components/PremiumActivationModal';
+import { PRIVACY_POLICY } from '../content/privacy';
 import {
   FAMOUS_RECITERS,
   detectMobileTrackRiwayah,
@@ -143,6 +152,7 @@ type SettingsModalType =
   | 'resetPassword'
   | 'notifications'
   | 'generalSettings'
+  | 'privacyPolicy'
   | 'signOutConfirm';
 
 interface ProfileScreenProps {
@@ -158,6 +168,7 @@ interface ProfileScreenProps {
   onToggleProPlan?: () => void;
   avatarUri?: string | null;
   onAvatarChange?: (newUri: string | null) => void;
+  onDisplayNameChange?: (newDisplayName: string) => void;
   favoriteReciterId?: string;
   onFavoriteReciterChange?: (reciterId: string) => void;
   initialOpenGeneralSettings?: boolean;
@@ -169,7 +180,6 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
   onToggleLang,
   user,
   onLogout,
-  onBackToHome,
   onOpenPlaylist,
   onOpenOfflineMode,
   offlineDownloadsCount = 0,
@@ -177,6 +187,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
   onToggleProPlan,
   avatarUri: externalAvatarUri,
   onAvatarChange,
+  onDisplayNameChange,
   favoriteReciterId: externalFavoriteReciterId,
   onFavoriteReciterChange,
   initialOpenGeneralSettings,
@@ -187,6 +198,32 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
 
   // Modals state
   const [activeModal, setActiveModal] = useState<SettingsModalType>('none');
+  const [isPremiumModalOpen, setIsPremiumModalOpen] = useState<boolean>(false);
+  const [premiumSub, setPremiumSub] = useState<MobilePremiumSubscription>(
+    FREE_SUBSCRIPTION_STATE
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+    loadMobilePremiumSubscription(user.id, user.isPro).then((sub) => {
+      if (!cancelled) setPremiumSub(sub);
+    });
+    const unsub = subscribeMobilePremiumChanges((changedId, sub) => {
+      if (!cancelled && changedId === user.id) {
+        setPremiumSub(sub);
+      }
+    });
+    return () => {
+      cancelled = true;
+      unsub();
+    };
+  }, [user.id, user.isPro]);
+
+  const isPremiumActive =
+    premiumSub.status === 'active' ||
+    userPlan === 'pro' ||
+    Boolean(user.isPro);
+  const activeTierOption = getPremiumPlanOptionById(premiumSub.planId);
 
   // Avatar state (persisted per user)
   const [localAvatarUri, setLocalAvatarUri] = useState<string | null>(
@@ -215,6 +252,18 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
   const [wirdGoal, setWirdGoal] = useState<'half' | 'full' | 'double'>('full');
   const [saveBannerVisible, setSaveBannerVisible] = useState(false);
 
+  useEffect(() => {
+    let cancelled = false;
+    loadMobileCustomDisplayName(user.id).then((savedName) => {
+      if (!cancelled && savedName) {
+        setDisplayName(savedName);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [user.id]);
+
   // Notifications State (persisted & scheduled via expo-notifications)
   const [notifPrefs, setNotifPrefs] = useState<MobileNotificationPrefs>(
     DEFAULT_MOBILE_NOTIFICATION_PREFS
@@ -236,6 +285,21 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
       cancelled = true;
     };
   }, [user.id]);
+
+  // Reminders are scheduled with translated text: reschedule when the language changes
+  const lastNotifLangRef = useRef(lang);
+  useEffect(() => {
+    if (lastNotifLangRef.current === lang) return;
+    lastNotifLangRef.current = lang;
+    if (
+      notifPrefs.dailyWird ||
+      notifPrefs.kahfFriday ||
+      notifPrefs.halaqahs ||
+      notifPrefs.adhkar
+    ) {
+      void syncMobileNotificationReminders(user.id, notifPrefs, lang);
+    }
+  }, [lang, notifPrefs, user.id]);
 
   // General Settings State
   const [audioQuality, setAudioQuality] = useState<'320' | '128' | '64'>('320');
@@ -745,7 +809,17 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
     onLogout();
   };
 
-  const handleSavePersonalInfo = () => {
+  const handleSavePersonalInfo = async () => {
+    const candidate = displayName.trim();
+    if (candidate.length >= 2) {
+      try {
+        const saved = await saveMobileCustomDisplayName(user.id, candidate);
+        setDisplayName(saved);
+        onDisplayNameChange?.(saved);
+      } catch {
+        // Keep current display name if validation fails
+      }
+    }
     setSaveBannerVisible(true);
     setTimeout(() => {
       setSaveBannerVisible(false);
@@ -780,7 +854,11 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
             >
               <Image
                 source={
-                  localAvatarUri ? { uri: localAvatarUri } : MUSLIM_AVATAR
+                  localAvatarUri
+                    ? { uri: localAvatarUri }
+                    : user.pictureUrl
+                      ? { uri: user.pictureUrl }
+                      : MUSLIM_AVATAR
                 }
                 style={styles.avatarImage}
                 resizeMode="cover"
@@ -809,28 +887,29 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
             {displayName}
           </Text>
 
-          <View
+          <TouchableOpacity
             style={[
               styles.profilePlanBadge,
-              (userPlan === 'pro' || user.isPro) && styles.profilePlanBadgePro,
+              isPremiumActive && styles.profilePlanBadgePro,
               isRtl && styles.rtlRow,
             ]}
+            onPress={() => setIsPremiumModalOpen(true)}
+            activeOpacity={0.8}
           >
             <CrownProIcon
               size={13}
-              color={userPlan === 'pro' || user.isPro ? '#F0CE63' : '#8A9E96'}
+              color={isPremiumActive ? '#F0CE63' : '#8A9E96'}
             />
             <Text
               style={[
                 styles.profilePlanBadgeText,
-                (userPlan === 'pro' || user.isPro) &&
-                  styles.profilePlanBadgeTextPro,
+                isPremiumActive && styles.profilePlanBadgeTextPro,
               ]}
             >
-              {userPlan === 'pro' || user.isPro
+              {isPremiumActive
                 ? lang === 'ar'
-                  ? 'مشترك Pro • تحميل غير محدود'
-                  : 'Pro Member • Unlimited Offline'
+                  ? `${activeTierOption ? activeTierOption.titleAr : 'عضو Premium'} • تحميل غير محدود`
+                  : `${activeTierOption ? activeTierOption.titleEn : 'Premium Member'} • Unlimited Offline`
                 : lang === 'ar'
                   ? `مجاني • ${Math.min(
                       offlineDownloadsCount,
@@ -841,7 +920,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
                       FREE_OFFLINE_SURAH_LIMIT
                     )}/${FREE_OFFLINE_SURAH_LIMIT} Offline Surahs`}
             </Text>
-          </View>
+          </TouchableOpacity>
           
           {avatarNotice && (
             <Text style={styles.avatarNoticeText}>{avatarNotice}</Text>
@@ -1016,7 +1095,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
               </View>
               <View style={[styles.menuRightMetaGroup, isRtl && styles.rtlRow]}>
                 <Text style={styles.menuOfflineCountTag}>
-                  {userPlan === 'pro' || user.isPro
+                  {isPremiumActive
                     ? `${offlineDownloadsCount} ${
                         lang === 'ar' ? 'سور' : 'saved'
                       }`
@@ -1036,40 +1115,36 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
               </View>
             </TouchableOpacity>
 
-            {/* 2b. خطة الاشتراك Pro (Paid Pro Unlimited Offline Toggle) */}
-            {onToggleProPlan && (
-              <TouchableOpacity
-                style={[styles.menuOptionRow, isRtl && styles.rtlRow]}
-                onPress={onToggleProPlan}
-                activeOpacity={0.7}
+            {/* 2b. عضوية Premium (Structured Mock Subscription Activation & Management) */}
+            <TouchableOpacity
+              style={[styles.menuOptionRow, isRtl && styles.rtlRow]}
+              onPress={() => setIsPremiumModalOpen(true)}
+              activeOpacity={0.7}
+            >
+              <View style={[styles.menuRowLeftGroup, isRtl && styles.rtlRow]}>
+                <CrownProIcon
+                  size={20}
+                  color={isPremiumActive ? '#F0CE63' : '#8A9E96'}
+                />
+                <Text style={styles.menuOptionLabel}>
+                  {isPremiumActive
+                    ? lang === 'ar'
+                      ? `${activeTierOption ? activeTierOption.titleAr : 'اشتراك Premium'} مفعل (إدارة)`
+                      : `${activeTierOption ? activeTierOption.titleEn : 'Premium'} Active (Manage)`
+                    : lang === 'ar'
+                      ? 'تفعيل عضوية Premium (تحميل غير محدود)'
+                      : 'Activate Premium (Unlimited Downloads)'}
+                </Text>
+              </View>
+              <View
+                style={[
+                  styles.chevronArrowBox,
+                  isRtl && styles.chevronFlipped,
+                ]}
               >
-                <View style={[styles.menuRowLeftGroup, isRtl && styles.rtlRow]}>
-                  <CrownProIcon
-                    size={20}
-                    color={
-                      userPlan === 'pro' || user.isPro ? '#F0CE63' : '#8A9E96'
-                    }
-                  />
-                  <Text style={styles.menuOptionLabel}>
-                    {userPlan === 'pro' || user.isPro
-                      ? lang === 'ar'
-                        ? 'اشتراك Pro مفعل (تحميل غير محدود)'
-                        : 'Pro Subscription Active (Unlimited)'
-                      : lang === 'ar'
-                        ? 'الترقية إلى Pro (تحميل سور غير محدود)'
-                        : 'Upgrade to Pro (Unlimited Downloads)'}
-                  </Text>
-                </View>
-                <View
-                  style={[
-                    styles.chevronArrowBox,
-                    isRtl && styles.chevronFlipped,
-                  ]}
-                >
-                  <ChevronRightIcon size={16} color="#D4AF37" />
-                </View>
-              </TouchableOpacity>
-            )}
+                <ChevronRightIcon size={16} color="#D4AF37" />
+              </View>
+            </TouchableOpacity>
 
             {/* 3. قوائمي المحفوظة */}
             <TouchableOpacity
@@ -1138,6 +1213,25 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
                 <GlobeIcon size={20} color="#8A9E96" />
                 <Text style={styles.menuOptionLabel}>
                   {t.menuGeneralSettings}
+                </Text>
+              </View>
+              <View
+                style={[styles.chevronArrowBox, isRtl && styles.chevronFlipped]}
+              >
+                <ChevronRightIcon size={16} color="#6B8E7C" />
+              </View>
+            </TouchableOpacity>
+
+            {/* 4b. Privacy Policy */}
+            <TouchableOpacity
+              style={[styles.menuOptionRow, isRtl && styles.rtlRow]}
+              onPress={() => setActiveModal('privacyPolicy')}
+              activeOpacity={0.7}
+            >
+              <View style={[styles.menuRowLeftGroup, isRtl && styles.rtlRow]}>
+                <GlobeIcon size={20} color="#8A9E96" />
+                <Text style={styles.menuOptionLabel}>
+                  {PRIVACY_POLICY[lang].heading}
                 </Text>
               </View>
               <View
@@ -2013,6 +2107,64 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
         </TouchableOpacity>
       </Modal>
 
+      <Modal
+        visible={activeModal === 'privacyPolicy'}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setActiveModal('none')}
+      >
+        <TouchableOpacity
+          style={styles.modalBackdrop}
+          activeOpacity={1}
+          onPress={() => setActiveModal('none')}
+        >
+          <TouchableOpacity
+            style={styles.modalSheet}
+            activeOpacity={1}
+            onPress={(e) => e.stopPropagation()}
+          >
+            <ScrollView contentContainerStyle={{ padding: 20, paddingBottom: 32 }}>
+              <Text
+                style={[
+                  { fontSize: 20, fontWeight: '800', color: '#F0CE63' },
+                  isRtl && { textAlign: 'right' },
+                ]}
+              >
+                {PRIVACY_POLICY[lang].heading}
+              </Text>
+              <Text
+                style={[
+                  { fontSize: 12, color: '#6B8E7C', marginTop: 4, marginBottom: 16 },
+                  isRtl && { textAlign: 'right' },
+                ]}
+              >
+                {PRIVACY_POLICY[lang].updated}
+              </Text>
+              {PRIVACY_POLICY[lang].sections.map((sec) => (
+                <View key={sec.title} style={{ marginBottom: 14 }}>
+                  <Text
+                    style={[
+                      { fontSize: 14, fontWeight: '700', color: '#EEECE4', marginBottom: 4 },
+                      isRtl && { textAlign: 'right' },
+                    ]}
+                  >
+                    {sec.title}
+                  </Text>
+                  <Text
+                    style={[
+                      { fontSize: 13, lineHeight: 20, color: '#8A9E96' },
+                      isRtl && { textAlign: 'right' },
+                    ]}
+                  >
+                    {sec.body}
+                  </Text>
+                </View>
+              ))}
+            </ScrollView>
+          </TouchableOpacity>
+        </TouchableOpacity>
+      </Modal>
+
       {/* ======================================================== */}
       {/* ============ MODAL 5: تأكيد تسجيل الخروج (Sign Out) ============ */}
       {/* ======================================================== */}
@@ -2414,6 +2566,24 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
           </TouchableOpacity>
         </TouchableOpacity>
       </Modal>
+
+      <PremiumActivationModal
+        visible={isPremiumModalOpen}
+        lang={lang}
+        userId={user.id}
+        currentSubscription={premiumSub}
+        downloadedCount={offlineDownloadsCount}
+        triggerReason="manage"
+        onClose={() => setIsPremiumModalOpen(false)}
+        onSubscriptionUpdated={(next) => {
+          setPremiumSub(next);
+          onToggleProPlan?.();
+        }}
+        onOpenOfflineDownloads={() => {
+          setIsPremiumModalOpen(false);
+          onOpenOfflineMode?.();
+        }}
+      />
     </View>
   );
 };

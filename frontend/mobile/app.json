@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "Quran Room",
+    "name": "Muslim Room",
     "slug": "quran-room",
     "scheme": "quranroom",
     "version": "1.0.0",
@@ -10,7 +10,36 @@
     "backgroundColor": "#0A221C",
     "newArchEnabled": false,
     "plugins": [
-      "expo-asset"
-    ]
+      "expo-asset",
+      [
+        "expo-notifications",
+        {
+          "icon": "./assets/notification-icon.png",
+          "color": "#D4AF37"
+        }
+      ],
+      [
+        "react-native-ble-plx",
+        {
+          "isBackgroundEnabled": false,
+          "neverForLocation": false,
+          "bluetoothAlwaysPermission": "Muslim Room uses Bluetooth to find the Majlis near you."
+        }
+      ],
+      "./plugins/withBeaconScan"
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "ff9b1bcb-bea9-426b-82c3-ecfb87236682"
+      }
+    },
+    "android": {
+      "package": "com.skouma.quranroom",
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#061713"
+      }
+    },
+    "icon": "./assets/icon.png"
   }
 }

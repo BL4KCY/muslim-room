@@ -58,6 +58,8 @@ class UserUpdate(BaseModel):
 
 class UserResponse(UserBase):
   id: int
+  is_pro: bool = False
+  download_count: int = 0
 
 
 class UserRegistrationResponse(BaseModel):
@@ -81,3 +83,8 @@ class PasswordChangeRequest(BaseModel):
 
   old_password: str = Field(min_length=1)
   new_password: str = Field(min_length=1)
+
+
+class DownloadResponse(BaseModel):
+  download_count: int
+  remaining: int | None  # None for pro users (unlimited)

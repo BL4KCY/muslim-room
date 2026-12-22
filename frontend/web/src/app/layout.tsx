@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 import '../index.css';
 
 export const metadata: Metadata = {
-  title: 'Quran Room — Al-Majlis Live Recitation & Collaborative Khatmah',
+  title: 'Muslim Room — Al-Majlis Live Recitation & Collaborative Khatmah',
   description: 'Read and listen to the Holy Quran together in Moroccan sanctuary live audio rooms',
   icons: {
     icon: '/Quran_Kareem.svg',

@@ -50,11 +50,13 @@ import {
   listWebPlaylistInvites,
   listWebVoteEventInvites,
   listWebVoteEvents,
+  loadWebPreferredReciterId,
   moveWebPlaylistTrack,
   removeWebPlaylistInvite,
   removeWebPlaylistTrack,
   removeWebVoteEventInvite,
   removeWebVoteSuggestion,
+  saveWebPreferredReciterId,
   setWebPlaylistInvite,
   suggestWebVoteTrack,
   unvoteWebSuggestion,
@@ -63,12 +65,15 @@ import {
   voteWebSuggestion,
 } from '../services/api';
 import { SettingsPage, SettingsSection, SETTINGS_SECTIONS } from './SettingsPage';
+import { createPortal } from 'react-dom';
+import { PRIVACY_POLICY } from '../content/privacy';
 
 interface LandingPageProps {
   lang: Language;
   onToggleLang: () => void;
   onNavigateAuth: (initialMode: 'login' | 'signup') => void;
   user?: UserProfile | null;
+  onUpdateUser?: (patch: Partial<UserProfile>) => void;
   onLogout?: () => void;
 }
 
@@ -259,12 +264,20 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   onToggleLang,
   onNavigateAuth,
   user = null,
+  onUpdateUser,
   onLogout,
 }) => {
   const t = TRANSLATIONS[lang];
 
   // Left Playlists Sidebar (always visible) & Full Playlist Page state (connected to Backend + WebSocket)
   const [showSignInRequiredNotice, setShowSignInRequiredNotice] = useState(false);
+  // Playlists sidebar: open by default on large screens, collapsed (overlay drawer) on small ones
+  const [isPlaylistsOpen, setIsPlaylistsOpen] = useState(true);
+  useEffect(() => {
+    if (typeof window !== 'undefined' && window.innerWidth < 1024) {
+      setIsPlaylistsOpen(false);
+    }
+  }, []);
   const [signInNoticeTarget, setSignInNoticeTarget] = useState<'playlist' | 'community'>('playlist');
   const [isCreatePlaylistModalOpen, setIsCreatePlaylistModalOpen] = useState(false);
   const [isAddSuratModalOpen, setIsAddSuratModalOpen] = useState(false);
@@ -276,6 +289,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   const [activePlaylistId, setActivePlaylistId] = useState<number | null>(null);
   const [playlistToast, setPlaylistToast] = useState<string | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const [isPrivacyOpen, setIsPrivacyOpen] = useState(false);
 
   // Create Playlist form state (no description)
   const [newPlaylistName, setNewPlaylistName] = useState('');
@@ -1420,6 +1435,33 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   const [navbarSearch, setNavbarSearch] = useState('');
   const [isSearchDropdownOpen, setIsSearchDropdownOpen] = useState(false);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+  // Full-page search (small screens) + persisted search history
+  const [isMobileSearchOpen, setIsMobileSearchOpen] = useState(false);
+  const [searchHistory, setSearchHistory] = useState<string[]>([]);
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem('qr_search_history');
+      const parsed = raw ? JSON.parse(raw) : [];
+      if (Array.isArray(parsed)) {
+        setSearchHistory(parsed.filter((x): x is string => typeof x === 'string').slice(0, 8));
+      }
+    } catch {
+      // Ignore corrupted history
+    }
+  }, []);
+  const persistSearchHistory = (items: string[]) => {
+    setSearchHistory(items);
+    try {
+      window.localStorage.setItem('qr_search_history', JSON.stringify(items));
+    } catch {
+      // Storage unavailable (private mode)
+    }
+  };
+  const addSearchHistory = (query: string) => {
+    const q = query.trim();
+    if (!q) return;
+    persistSearchHistory([q, ...searchHistory.filter((h) => h.toLowerCase() !== q.toLowerCase())].slice(0, 8));
+  };
 
   // Horizontal drag-to-swipe refs for "Reciters for you" & "Most listened Surahs"
   const recitersScrollRef = useRef<HTMLDivElement | null>(null);
@@ -1456,17 +1498,31 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   const userMenuRef = useRef<HTMLDivElement | null>(null);
   const [webRecents, setWebRecents] = useState<WebRecentEntry[]>([]);
   const [preferredRiwayah, setPreferredRiwayah] = useState<RiwayahType>('hafs');
+  const [preferredReciterId, setPreferredReciterId] = useState<string>(
+    POPULAR_RECITERS[0].id
+  );
 
   const webUserStorageId = user ? String(user.id).replace(/[^a-zA-Z0-9_-]/g, '') : '';
+  const allowedReciterIds = POPULAR_RECITERS.map((r) => r.id);
+  const preferredReciterObj =
+    POPULAR_RECITERS.find((r) => r.id === preferredReciterId) || POPULAR_RECITERS[0];
 
   // Load per-user recents & preferences (only surah/reciter refs — never auth tokens)
   useEffect(() => {
     if (!webUserStorageId) {
       setWebRecents([]);
       setPreferredRiwayah('hafs');
+      setPreferredReciterId(POPULAR_RECITERS[0].id);
       return;
     }
     setWebRecents(loadWebRecents(webUserStorageId));
+    setPreferredReciterId(
+      loadWebPreferredReciterId(
+        webUserStorageId,
+        allowedReciterIds,
+        POPULAR_RECITERS[0].id
+      )
+    );
     try {
       const rawPref = window.localStorage.getItem(`qr_web_pref_riwayah_${webUserStorageId}`);
       setPreferredRiwayah(rawPref === 'warsh' ? 'warsh' : 'hafs');
@@ -1502,6 +1558,14 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       window.localStorage.setItem(`qr_web_pref_riwayah_${webUserStorageId}`, next);
     } catch {
       /* storage unavailable — keep in-memory preference */
+    }
+  };
+
+  const handleChangePreferredReciter = (nextReciterId: string) => {
+    if (!allowedReciterIds.includes(nextReciterId)) return;
+    setPreferredReciterId(nextReciterId);
+    if (webUserStorageId) {
+      saveWebPreferredReciterId(webUserStorageId, nextReciterId, allowedReciterIds);
     }
   };
 
@@ -1787,11 +1851,12 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       return;
     }
     setIsSearchDropdownOpen(true);
+    addSearchHistory(navbarSearch);
     if (matchedReciters.length > 0) {
       openReciterModal(matchedReciters[0]);
       setIsSearchDropdownOpen(false);
     } else if (matchedSurahs.length > 0) {
-      openReciterModal(POPULAR_RECITERS[0]);
+      openReciterModal(preferredReciterObj);
       setModalSurahQuery(matchedSurahs[0].nameEn);
       setIsSearchDropdownOpen(false);
     } else if (matchedRooms.length > 0) {
@@ -1881,7 +1946,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           {/* Center Cluster: Home Circle + Pill Search Bar + Search Circle + Language Circle */}
           <form
             onSubmit={handleNavbarSearchSubmit}
-            className="flex items-center gap-2 sm:gap-2.5 flex-1 max-w-2xl mx-auto"
+            className="flex items-center justify-center gap-2 sm:gap-2.5 flex-1 max-w-2xl mx-auto"
             role="search"
           >
             {/* Circle Home Button (between Logo and Search Bar) */}
@@ -1908,7 +1973,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             </button>
 
             {/* Pill Search Input + Instant Results Dropdown */}
-            <div className="relative flex-1 min-w-0">
+            <div className="hidden md:block relative flex-1 min-w-0">
               <input
                 ref={searchInputRef}
                 type="search"
@@ -1966,7 +2031,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                           className="w-full px-4 py-2.5 text-start hover:bg-[#0D382B]/10 flex items-center justify-between gap-3 transition cursor-pointer"
                           onMouseDown={() => {
                             setIsSearchDropdownOpen(false);
-                            openReciterModal(POPULAR_RECITERS[0]);
+                            openReciterModal(preferredReciterObj);
                             setModalSurahQuery(surah.nameEn);
                           }}
                         >
@@ -2021,6 +2086,12 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             {/* Circle Search Button (Logo Only, No Text) */}
             <button
               type="submit"
+              onClick={(e) => {
+                if (window.innerWidth < 768) {
+                  e.preventDefault();
+                  setIsMobileSearchOpen(true);
+                }
+              }}
               className="w-10 h-10 sm:w-11 sm:h-11 rounded-full border border-[#061713]/20 bg-[#E5E5E5]/85 hover:bg-[#0D382B] hover:text-white hover:border-[#0D382B] text-[#061713] flex items-center justify-center transition-all cursor-pointer shrink-0"
               aria-label={lang === 'ar' ? 'بحث' : 'Search'}
               title={lang === 'ar' ? 'بحث' : 'Search'}
@@ -2064,9 +2135,17 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   aria-expanded={isUserMenuOpen}
                   className="flex items-center gap-2 ps-1 pe-3 py-1 rounded-full bg-[#0D382B] hover:bg-[#07241B] text-white shadow-sm transition cursor-pointer"
                 >
-                  <span className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-[#D4AF37] text-[#061713] font-extrabold text-sm flex items-center justify-center shrink-0 uppercase">
-                    {(user.displayName || '?').trim().charAt(0) || '?'}
-                  </span>
+                  {user.avatarUrl ? (
+                    <img
+                      src={user.avatarUrl}
+                      alt={user.displayName}
+                      className="w-8 h-8 sm:w-9 sm:h-9 rounded-full object-cover border border-[#D4AF37]/60 shrink-0"
+                    />
+                  ) : (
+                    <span className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-[#D4AF37] text-[#061713] font-extrabold text-sm flex items-center justify-center shrink-0 uppercase">
+                      {(user.displayName || '?').trim().charAt(0) || '?'}
+                    </span>
+                  )}
                   <span className="hidden sm:inline font-bold text-sm truncate max-w-32">
                     {user.displayName}
                   </span>
@@ -2172,6 +2251,175 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         </div>
       </header>
 
+      {isMobileSearchOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={lang === 'ar' ? 'بحث' : 'Search'}
+          dir={t.dir}
+          className="md:hidden fixed inset-0 z-[70] bg-[#051510] text-[#f8f5ee] flex flex-col"
+        >
+          <form
+            className="flex items-center gap-2 px-3 py-3 border-b border-white/10 shrink-0"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!normalizedQuery) return;
+              addSearchHistory(navbarSearch);
+              if (matchedReciters.length > 0) {
+                setIsMobileSearchOpen(false);
+                openReciterModal(matchedReciters[0]);
+              } else if (matchedSurahs.length > 0) {
+                setIsMobileSearchOpen(false);
+                openReciterModal(preferredReciterObj);
+                setModalSurahQuery(matchedSurahs[0].nameEn);
+              } else if (matchedRooms.length > 0) {
+                setIsMobileSearchOpen(false);
+                void openWebVoteRoomById(matchedRooms[0].id);
+              }
+            }}
+          >
+            <button
+              type="button"
+              onClick={() => setIsMobileSearchOpen(false)}
+              className="w-10 h-10 rounded-full border border-white/15 hover:bg-white/10 flex items-center justify-center shrink-0 cursor-pointer"
+              aria-label={lang === 'ar' ? 'إغلاق البحث' : 'Close search'}
+            >
+              <svg className="w-5 h-5 rtl:rotate-180" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M15 5l-7 7 7 7" />
+              </svg>
+            </button>
+            <input
+              autoFocus
+              type="search"
+              maxLength={100}
+              value={navbarSearch}
+              onChange={(e) => setNavbarSearch(e.target.value.replace(/[\u0000-\u001F\u007F]/g, ''))}
+              placeholder={t.searchPlaceholder}
+              aria-label={t.searchPlaceholder}
+              className="flex-1 min-w-0 h-11 rounded-full bg-white/10 border border-white/15 px-5 text-sm text-white placeholder-white/45 focus:outline-none focus:border-[#D4AF37]"
+            />
+          </form>
+
+          <div className="flex-1 overflow-y-auto px-3 py-3">
+            {normalizedQuery.length === 0 ? (
+              <div>
+                <div className="flex items-center justify-between px-2 pb-2">
+                  <h2 className="text-sm font-bold text-white/80">
+                    {lang === 'ar' ? 'سجل البحث' : 'Recent searches'}
+                  </h2>
+                  {searchHistory.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => persistSearchHistory([])}
+                      className="text-xs font-semibold text-[#D4AF37] cursor-pointer"
+                    >
+                      {lang === 'ar' ? 'مسح الكل' : 'Clear all'}
+                    </button>
+                  )}
+                </div>
+                {searchHistory.length === 0 ? (
+                  <p className="px-2 py-6 text-center text-sm text-white/50">
+                    {lang === 'ar' ? 'لا يوجد سجل بحث بعد' : 'No search history yet'}
+                  </p>
+                ) : (
+                  <ul className="divide-y divide-white/10">
+                    {searchHistory.map((h) => (
+                      <li key={h} className="flex items-center">
+                        <button
+                          type="button"
+                          onClick={() => setNavbarSearch(h)}
+                          className="flex-1 min-w-0 text-start px-2 py-3 text-sm truncate cursor-pointer"
+                        >
+                          {h}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => persistSearchHistory(searchHistory.filter((x) => x !== h))}
+                          className="w-9 h-9 flex items-center justify-center text-white/50 hover:text-white shrink-0 cursor-pointer"
+                          aria-label={lang === 'ar' ? 'حذف' : 'Remove'}
+                        >
+                          ✕
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            ) : !hasSearchResults ? (
+              <p className="px-2 py-8 text-center text-sm text-white/60">
+                {lang === 'ar'
+                  ? 'لا توجد نتائج مطابقة لبحثك'
+                  : 'No matching Reciters, Surahs, or Rooms found'}
+              </p>
+            ) : (
+              <ul className="divide-y divide-white/10">
+                {matchedReciters.map((reciter) => (
+                  <li key={`r-${reciter.id}`}>
+                    <button
+                      type="button"
+                      className="w-full text-start px-2 py-3 cursor-pointer"
+                      onClick={() => {
+                        addSearchHistory(navbarSearch);
+                        setIsMobileSearchOpen(false);
+                        openReciterModal(reciter);
+                      }}
+                    >
+                      <div className="text-sm font-bold">{lang === 'ar' ? reciter.nameAr : reciter.nameEn}</div>
+                      <div className="text-xs text-white/60">{lang === 'ar' ? reciter.nationalityAr : reciter.nationalityEn}</div>
+                    </button>
+                  </li>
+                ))}
+                {matchedSurahs.map((surah) => (
+                  <li key={`s-${surah.number}`}>
+                    <button
+                      type="button"
+                      className="w-full text-start px-2 py-3 flex items-center justify-between gap-3 cursor-pointer"
+                      onClick={() => {
+                        addSearchHistory(navbarSearch);
+                        setIsMobileSearchOpen(false);
+                        openReciterModal(preferredReciterObj);
+                        setModalSurahQuery(surah.nameEn);
+                      }}
+                    >
+                      <div>
+                        <div className="text-sm font-bold">{surah.number}. {surah.nameEn}</div>
+                        <div className="text-xs text-white/60">
+                          {surah.meaningEn} • {surah.ayahsCount} {lang === 'ar' ? 'آية' : 'Ayahs'}
+                        </div>
+                      </div>
+                      <span className="font-amiri text-base text-[#D4AF37] font-bold">{surah.nameAr}</span>
+                    </button>
+                  </li>
+                ))}
+                {matchedRooms.map((room) => (
+                  <li key={`m-${room.id}`}>
+                    <button
+                      type="button"
+                      className="w-full text-start px-2 py-3 flex items-center justify-between gap-3 cursor-pointer"
+                      onClick={() => {
+                        addSearchHistory(navbarSearch);
+                        setIsMobileSearchOpen(false);
+                        void openWebVoteRoomById(room.id);
+                      }}
+                    >
+                      <div>
+                        <div className="text-sm font-bold">{room.name}</div>
+                        <div className="text-xs text-white/60">
+                          {room.visibility === 'private'
+                            ? lang === 'ar' ? 'مجلس خاص' : 'Private Majlis'
+                            : lang === 'ar' ? 'مجلس عام' : 'Public Majlis'}
+                        </div>
+                      </div>
+                      <span className="text-xs font-semibold text-[#D4AF37]">{room.member_count} {t.listenersLabel}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </div>
+      )}
+
       {playlistToast && (
         <div
           role="status"
@@ -2188,10 +2436,36 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           playingTrack ? 'pb-28' : 'pb-4'
         }`}
       >
-      {/* Playlists Box (sticks beside the main box while the page scrolls) */}
+      {/* Re-open button (shown while the playlists box is collapsed) */}
+      {!isPlaylistsOpen && (
+        <button
+          type="button"
+          onClick={() => setIsPlaylistsOpen(true)}
+          className="sticky top-[80px] sm:top-[86px] w-10 h-10 rounded-full bg-[#062319]/90 border border-white/10 text-[#EEECE4] hover:bg-[#0B2C22] flex items-center justify-center shadow-lg transition cursor-pointer shrink-0"
+          aria-label={lang === 'ar' ? 'فتح قوائم التشغيل' : 'Open playlists'}
+          title={lang === 'ar' ? 'فتح قوائم التشغيل' : 'Open playlists'}
+        >
+          <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M4 6h16M4 12h16M4 18h10" />
+          </svg>
+        </button>
+      )}
+
+      {/* Backdrop for the drawer on small screens */}
+      {isPlaylistsOpen && (
+        <div
+          className="lg:hidden fixed inset-0 z-30 bg-black/50"
+          onClick={() => setIsPlaylistsOpen(false)}
+          aria-hidden="true"
+        />
+      )}
+
+      {/* Playlists Box (sticks beside the main box on lg+, overlay drawer below lg) */}
       <aside
         aria-label={lang === 'ar' ? 'قوائم التشغيل' : 'Playlists'}
-        className="sticky top-[80px] sm:top-[86px] w-64 sm:w-72 lg:w-80 shrink-0"
+        className={`${
+          isPlaylistsOpen ? '' : 'hidden'
+        } fixed start-3 z-40 lg:sticky lg:start-auto lg:z-auto top-[80px] sm:top-[86px] w-[min(20rem,calc(100vw-1.5rem))] lg:w-80 shrink-0`}
         style={{
           height: playingTrack ? 'calc(100vh - 196px)' : 'calc(100vh - 102px)',
         }}
@@ -2203,6 +2477,18 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               {lang === 'ar' ? 'قوائم التشغيل' : 'Playlists'}
             </h2>
 
+            <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setIsPlaylistsOpen(false)}
+              className="w-10 h-10 rounded-full border border-white/15 text-[#EEECE4] hover:bg-white/10 flex items-center justify-center transition cursor-pointer shrink-0"
+              aria-label={lang === 'ar' ? 'إغلاق قوائم التشغيل' : 'Close playlists'}
+              title={lang === 'ar' ? 'إغلاق قوائم التشغيل' : 'Close playlists'}
+            >
+              <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M6 6l12 12M18 6L6 18" />
+              </svg>
+            </button>
             {(
               <button
                 type="button"
@@ -2225,6 +2511,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 </svg>
               </button>
             )}
+            </div>
           </div>
 
           {/* Slider Body */}
@@ -2259,6 +2546,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                     onClick={() => {
                       setSettingsSection(null);
                       setActivePlaylistId(pl.id);
+                      if (window.innerWidth < 1024) setIsPlaylistsOpen(false);
                       window.scrollTo({ top: 0, behavior: 'smooth' });
                     }}
                     className={`w-full text-start bg-transparent border-0 p-0 py-1 pr-3 cursor-pointer group transition relative ${
@@ -2316,6 +2604,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             lang={lang}
             dir={t.dir}
             user={user}
+            onUpdateUser={onUpdateUser}
             section={settingsSection}
             onSectionChange={handleOpenSettingsPage}
             onBack={handleScrollToTop}
@@ -2330,6 +2619,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             }}
             preferredRiwayah={preferredRiwayah}
             onChangePreferredRiwayah={handleChangePreferredRiwayah}
+            preferredReciterId={preferredReciterId}
+            onChangePreferredReciter={handleChangePreferredReciter}
             webRecents={webRecents}
             onClearRecents={handleClearWebRecents}
             onPlayRecent={(rec, sur, riwayah) => handlePlaySurah(rec, sur, riwayah)}
@@ -3041,7 +3332,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 className="w-10 h-10 object-contain"
                 draggable={false}
               />
-              <span className="text-xl font-extrabold text-[#F0CE63]">Quran Room</span>
+              <span className="text-xl font-extrabold text-[#F0CE63]">Muslim Room</span>
             </div>
             <p className="text-sm text-[#8A9E96] leading-relaxed">
               {lang === 'ar'
@@ -3076,6 +3367,15 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               <li>
                 <button
                   type="button"
+                  onClick={() => setIsPrivacyOpen(true)}
+                  className="hover:text-[#F0CE63] transition cursor-pointer"
+                >
+                  {PRIVACY_POLICY[lang].heading}
+                </button>
+              </li>
+              <li>
+                <button
+                  type="button"
                   onClick={onToggleLang}
                   className="hover:text-[#F0CE63] transition cursor-pointer"
                 >
@@ -3095,10 +3395,56 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           </div>
         </div>
         <div className="max-w-7xl mx-auto px-4 sm:px-8 mt-8 pt-5 border-t border-white/10 text-xs text-[#6B8E7C] flex flex-wrap items-center justify-between gap-2">
-          <span>© {new Date().getFullYear()} Quran Room</span>
+          <span>© {new Date().getFullYear()} Muslim Room</span>
+          <button
+            type="button"
+            onClick={() => setIsPrivacyOpen(true)}
+            className="hover:text-[#F0CE63] transition cursor-pointer"
+          >
+            {PRIVACY_POLICY[lang].heading}
+          </button>
           <span>{lang === 'ar' ? 'جميع الحقوق محفوظة' : 'All rights reserved'}</span>
         </div>
       </footer>
+      {isPrivacyOpen &&
+        typeof document !== 'undefined' &&
+        createPortal(
+        <div
+          className="fixed inset-0 z-[1000] flex items-center justify-center bg-black/70 p-4"
+          onClick={() => setIsPrivacyOpen(false)}
+          role="dialog"
+          aria-modal="true"
+          aria-label={PRIVACY_POLICY[lang].heading}
+        >
+          <div
+            dir={lang === 'ar' ? 'rtl' : 'ltr'}
+            className="w-full max-w-2xl max-h-[85vh] overflow-y-auto rounded-2xl border border-white/10 bg-[#0B2A21] p-6 text-[#C9D6D0]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-4 mb-1">
+              <h2 className="text-xl font-extrabold text-[#F0CE63]">
+                {PRIVACY_POLICY[lang].heading}
+              </h2>
+              <button
+                type="button"
+                onClick={() => setIsPrivacyOpen(false)}
+                aria-label={lang === 'ar' ? 'إغلاق' : 'Close'}
+                className="text-[#8A9E96] hover:text-[#F0CE63] transition cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+            <p className="text-xs text-[#6B8E7C] mb-5">{PRIVACY_POLICY[lang].updated}</p>
+            {PRIVACY_POLICY[lang].sections.map((sec) => (
+              <section key={sec.title} className="mb-4">
+                <h3 className="text-sm font-bold text-[#EEECE4] mb-1">{sec.title}</h3>
+                <p className="text-sm leading-relaxed text-[#8A9E96]">{sec.body}</p>
+              </section>
+            ))}
+          </div>
+        </div>,
+        document.body
+      )}
       </div>
       </div>
 

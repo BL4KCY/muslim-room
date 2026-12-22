@@ -20,7 +20,9 @@ from app.exceptions.credentials import (
 )
 from app.modules.auth.schema import TokenData
 from app.modules.users.model import User
+from app.modules.users.repository import FREE_DOWNLOAD_LIMIT, try_consume_download
 from app.modules.users.schema import (
+  DownloadResponse,
   UserCreate,
   UserRegistrationResponse,
   UserResponse,
@@ -203,6 +205,18 @@ async def change_password(
   session.add(user)
   session.commit()
   await revoke_user_sessions(redis, user.id)
+
+
+def consume_download(user: User, session: SessionDep) -> DownloadResponse:
+  count = try_consume_download(session, user.id)
+  if count is None:
+    raise HTTPException(
+      status.HTTP_403_FORBIDDEN,
+      detail=f"Free users are limited to {FREE_DOWNLOAD_LIMIT} downloads",
+    )
+  session.refresh(user)
+  remaining = None if user.is_pro else max(FREE_DOWNLOAD_LIMIT - count, 0)
+  return DownloadResponse(download_count=count, remaining=remaining)
 
 
 # ****************************| token |****************************#
