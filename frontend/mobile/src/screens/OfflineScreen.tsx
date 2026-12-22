@@ -36,6 +36,7 @@ import {
   removeMobileOfflineDownload,
   subscribeMobileDownloadCountChanges,
   subscribeMobilePremiumChanges,
+  trackMobileAction,
 } from '../services/api';
 import { PremiumActivationModal } from '../components/PremiumActivationModal';
 import {
@@ -267,8 +268,10 @@ export const OfflineScreen: React.FC<OfflineScreenProps> = ({
       try {
         if (playerStatus.playing) {
           offlinePlayer.pause();
+          trackMobileAction('playback.pause');
         } else {
           offlinePlayer.play();
+          trackMobileAction('playback.resume');
         }
       } catch {
         // Ignore transient player error

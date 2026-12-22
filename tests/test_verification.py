@@ -28,7 +28,7 @@ def register(client, email="verify@example.com", username="verifier"):
       "fullname": "Alice Smith",
       "username": username,
       "email": email,
-      "password": "secret",
+      "password": "secret-pass",
     },
   )
 
@@ -88,7 +88,7 @@ def test_login_is_rate_limited(client):
   codes = []
   for _ in range(6):
     response = client.post(
-      "/api/v1/auth/token", data={"username": "nobody", "password": "secret"}
+      "/api/v1/auth/token", data={"username": "nobody", "password": "secret-pass"}
     )
     codes.append(response.status_code)
   assert codes == [401, 401, 401, 401, 401, 429]

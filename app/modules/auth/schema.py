@@ -1,5 +1,7 @@
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
+from app.modules.users.types import Password
+
 
 class UserCredentials(BaseModel):
   username: str
@@ -32,7 +34,7 @@ class ResetPasswordRequest(BaseModel):
   )
 
   token: str = Field(min_length=1)
-  new_password: str = Field(min_length=1)
+  new_password: Password
 
 
 class ResendVerificationRequest(BaseModel):

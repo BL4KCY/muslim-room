@@ -806,6 +806,11 @@ export class WebPlaylistRealtimeClient {
 
   private handleMessage(msg: Record<string, unknown>): void {
     const type = msg.type;
+    if (type === 'error' && msg.detail === 'token expired') {
+      // The server closes the socket next; the reconnect then uses the new token.
+      void restoreWebSession();
+      return;
+    }
     if (type === 'authenticated') {
       this.isAuthenticated = true;
       this.reconnectAttempt = 0;
@@ -1267,6 +1272,11 @@ export class WebVoteRoomRealtimeClient {
 
   private handleMessage(msg: Record<string, unknown>): void {
     const type = msg.type;
+    if (type === 'error' && msg.detail === 'token expired') {
+      // The server closes the socket next; the reconnect then uses the new token.
+      void restoreWebSession();
+      return;
+    }
     if (type === 'authenticated') {
       this.isAuthenticated = true;
       this.reconnectAttempt = 0;

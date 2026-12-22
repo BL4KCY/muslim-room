@@ -83,6 +83,7 @@ import {
   removePlaylistTrackMobile,
   setPlaylistInviteMobile,
   updatePlaylistMobile,
+  trackMobileAction,
 } from '../services/api';
 
 type FilterTab = 'all' | 'saved' | 'mine' | 'public' | 'private';
@@ -1143,8 +1144,10 @@ export const PlaylistScreen: React.FC<PlaylistScreenProps> = ({
     try {
       if (playerStatus.playing) {
         player.pause();
+        trackMobileAction('playback.pause');
       } else {
         player.play();
+        trackMobileAction('playback.resume');
       }
     } catch {
       // Ignore transient audio state error

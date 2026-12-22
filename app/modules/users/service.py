@@ -11,6 +11,7 @@ from redis_fastapi import AsyncRedisDep
 from sqlmodel import select
 
 from app.core.config import get_settings
+from app.core.rate_limit import limit_password_attempts, limit_user
 from app.core.security import decode_access_token, hash_password, verify_password
 from app.core.session_store import get_session, revoke_user_sessions
 from app.dependences import SessionDep
@@ -209,10 +210,13 @@ async def change_password(
   session: SessionDep,
   redis: AsyncRedisDep,
 ) -> None:
+  attempts_key = f"ratelimit:password-change:{user.id}"
+  await limit_password_attempts(redis, attempts_key)
   if not user.hashed_password or not verify_password(
     old_password, user.hashed_password
   ):
     raise HTTPException(status.HTTP_401_UNAUTHORIZED, detail="invalid credentials")
+  await redis.delete(attempts_key)
   user.hashed_password = hash_password(new_password)
   session.add(user)
   session.commit()
@@ -309,4 +313,8 @@ async def get_current_user(
   active = await get_session(redis, sid)
   if active is None or active[0] != userdb.id:
     raise CredentialsException()
+  # For the action log and for logout.
+  request.state.user_id = userdb.id
+  request.state.sid = sid
+  await limit_user(redis, userdb.id)
   return userdb

@@ -9,7 +9,7 @@ settings = get_settings()
 
 def login(client: TestClient) -> None:
   response = client.post(
-    "/api/v1/auth/token", data={"username": "alice", "password": "secret"}
+    "/api/v1/auth/token", data={"username": "alice", "password": "secret-pass"}
   )
   assert response.status_code == 200
 
@@ -21,7 +21,7 @@ def register(client: TestClient) -> None:
       "fullname": "Alice Smith",
       "username": "alice",
       "email": "alice@example.com",
-      "password": "secret",
+      "password": "secret-pass",
     },
   )
   assert response.status_code == 200
@@ -41,7 +41,7 @@ def test_login_sets_httponly_cookies(client, session, no_email):
   register(client)
   _verified_user(session)
   response = client.post(
-    "/api/v1/auth/token", data={"username": "alice", "password": "secret"}
+    "/api/v1/auth/token", data={"username": "alice", "password": "secret-pass"}
   )
   set_cookie = response.headers.get("set-cookie", "")
   assert settings.auth_cookie_name in set_cookie
@@ -84,7 +84,9 @@ def test_logout_revokes_current_browser_only(client, session, no_email):
   login(client)
 
   other = TestClient(app)
-  other.post("/api/v1/auth/token", data={"username": "alice", "password": "secret"})
+  other.post(
+    "/api/v1/auth/token", data={"username": "alice", "password": "secret-pass"}
+  )
   assert other.get("/api/v1/users/me").status_code == 200
 
   assert client.post("/api/v1/auth/logout").status_code == 200
@@ -98,7 +100,9 @@ def test_revoke_all_invalidates_every_session(client, session, no_email):
   login(client)
 
   other = TestClient(app)
-  other.post("/api/v1/auth/token", data={"username": "alice", "password": "secret"})
+  other.post(
+    "/api/v1/auth/token", data={"username": "alice", "password": "secret-pass"}
+  )
 
   assert client.post("/api/v1/auth/revoke-all").status_code == 200
   assert other.get("/api/v1/users/me").status_code == 401

@@ -29,7 +29,7 @@ class UserCreate(BaseModel):
           "fullname": "Alice Smith",
           "username": "alice",
           "email": "alice@example.com",
-          "password": "secret",
+          "password": "correct-horse",
           "city": "Casablanca",
         }
       ]
@@ -40,7 +40,8 @@ class UserCreate(BaseModel):
   fullname: FullName
   username: Username
   email: EmailStr
-  password: str | None
+  # None only for accounts created through a provider such as Google.
+  password: Password | None
   city: City = City.GLOBAL
 
 
@@ -90,12 +91,12 @@ class VerificationRequest(BaseModel):
 class PasswordChangeRequest(BaseModel):
   model_config = ConfigDict(
     json_schema_extra={
-      "examples": [{"old_password": "secret", "new_password": "newsecret"}]
+      "examples": [{"old_password": "correct-horse", "new_password": "newsecret"}]
     }
   )
 
   old_password: str = Field(min_length=1)
-  new_password: str = Field(min_length=1)
+  new_password: Password
 
 
 class DownloadResponse(BaseModel):
