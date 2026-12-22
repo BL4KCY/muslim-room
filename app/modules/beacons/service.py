@@ -2,7 +2,7 @@
 
 from fastapi import HTTPException, status
 from sqlalchemy.exc import IntegrityError
-from sqlmodel import Session, select
+from sqlmodel import Session, col, select
 
 from app.modules.beacons.model import Beacon
 from app.modules.beacons.schema import (
@@ -10,8 +10,12 @@ from app.modules.beacons.schema import (
   BeaconDetectionResponse,
   BeaconPatch,
   BeaconResponse,
+  normalize_uuid,
 )
-from app.modules.trackvote.repository import get_event
+from app.modules.trackvote.model import VoteEvent
+from app.modules.trackvote.permissions import can_view
+from app.modules.trackvote.repository import get_event, get_invite
+from app.modules.users.model import User
 
 
 def _not_found() -> HTTPException:
@@ -47,20 +51,25 @@ def _beacon_response(beacon: Beacon, event=None) -> BeaconResponse:
 def _event_response(event) -> AssociatedEventResponse:
   return AssociatedEventResponse(
     id=event.id,
-    title=event.name,
+    title=event.title,
     description=event.description,
-    starts_at=event.starts_at.isoformat() if event.starts_at is not None else None,
-    ends_at=event.ends_at.isoformat() if event.ends_at is not None else None,
+    starts_at=event.starts_at,
+    ends_at=event.ends_at,
     is_active=event.is_active,
   )
 
 
-def create_beacon(session: Session, user_id: int, body) -> BeaconResponse:
-  event = get_event(session, body.vote_event_id)
+def _load_owned_event(session: Session, user_id: int, event_id: int) -> VoteEvent:
+  event = get_event(session, event_id)
   if event is None:
     raise _event_not_found()
   if event.owner_id != user_id:
     raise _forbidden()
+  return event
+
+
+def create_beacon(session: Session, user_id: int, body) -> BeaconResponse:
+  event = _load_owned_event(session, user_id, body.vote_event_id)
   beacon = Beacon(
     uuid=body.uuid,
     major=body.major,
@@ -78,12 +87,10 @@ def create_beacon(session: Session, user_id: int, body) -> BeaconResponse:
 
 
 def detect_beacon(
-  session: Session, beacon_uuid: str, major: int, minor: int
+  session: Session, user_id: int, beacon_uuid: str, major: int, minor: int
 ) -> BeaconDetectionResponse:
-  import uuid as uuid_module
-
   try:
-    normalized_uuid = str(uuid_module.UUID(beacon_uuid))
+    normalized_uuid = normalize_uuid(beacon_uuid)
   except ValueError:
     return BeaconDetectionResponse(detected=False, beacon=None, event=None)
   statement = select(Beacon).where(
@@ -97,6 +104,11 @@ def detect_beacon(
   event = beacon.vote_event
   if event is None or not event.is_active:
     return BeaconDetectionResponse(detected=False, beacon=None, event=None)
+  # Same answer as an unknown beacon: don't leak events the user may not see.
+  user = session.get(User, user_id)
+  invite = get_invite(session, event.id, user_id)
+  if not can_view(event, invite, user_id, user.city if user is not None else None):
+    return BeaconDetectionResponse(detected=False, beacon=None, event=None)
   return BeaconDetectionResponse(
     detected=True,
     beacon=_beacon_response(beacon, event),
@@ -105,9 +117,14 @@ def detect_beacon(
 
 
 def get_beacons(session: Session, user_id: int) -> list[BeaconResponse]:
-  statement = select(Beacon).order_by(Beacon.created_at.desc())
-  beacons = session.exec(statement).all()
-  return [_beacon_response(b) for b in beacons]
+  """Beacons of the events this user owns, newest first."""
+  statement = (
+    select(Beacon, VoteEvent)
+    .join(VoteEvent, col(VoteEvent.id) == col(Beacon.vote_event_id))
+    .where(VoteEvent.owner_id == user_id)
+    .order_by(col(Beacon.created_at).desc(), col(Beacon.id).desc())
+  )
+  return [_beacon_response(beacon, event) for beacon, event in session.exec(statement)]
 
 
 def get_beacon_by_id(
@@ -133,6 +150,7 @@ def update_beacon(
   event = get_event(session, beacon.vote_event_id)
   if event is None or event.owner_id != user_id:
     return None
+  _load_owned_event(session, user_id, body.vote_event_id)
   beacon.uuid = body.uuid
   beacon.major = body.major
   beacon.minor = body.minor
@@ -158,7 +176,9 @@ def patch_beacon(
   event = get_event(session, beacon.vote_event_id)
   if event is None or event.owner_id != user_id:
     return None
-  data = body.model_dump(exclude_unset=True)
+  data = body.model_dump(exclude_none=True)
+  if "vote_event_id" in data:
+    _load_owned_event(session, user_id, data["vote_event_id"])
   for field, value in data.items():
     setattr(beacon, field, value)
   try:

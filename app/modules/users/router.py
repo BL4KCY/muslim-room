@@ -10,11 +10,13 @@ from app.modules.users.model import User
 from app.modules.users.schema import (
   PasswordChangeRequest,
   UserResponse,
+  UserUpdate,
   VerificationRequest,
 )
 from app.modules.users.service import (
   change_password,
   get_current_user,
+  update_profile,
   verify_email_code,
 )
 
@@ -32,6 +34,15 @@ def my_profile(
   current_user: Annotated[User, Depends(get_current_active_user)],
 ) -> UserResponse:
   return current_user
+
+
+@router.patch("/me", response_model=UserResponse)
+def update_my_profile(
+  body: UserUpdate,
+  current_user: Annotated[User, Depends(get_current_active_user)],
+  session: SessionDep,
+) -> UserResponse:
+  return update_profile(current_user, body, session)
 
 
 verify_rate_limit = make_rate_limit(5, 60)

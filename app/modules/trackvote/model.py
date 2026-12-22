@@ -32,7 +32,7 @@ class VoteEvent(SQLModel, table=True):
 
   id: int | None = Field(default=None, primary_key=True)
   owner_id: int = Field(foreign_key="user.id", index=True, ondelete="CASCADE")
-  name: str = Field(max_length=100)
+  title: str = Field(max_length=100)
   visibility: Visibility = Visibility.PUBLIC
   vote_license: VoteLicense = VoteLicense.EVERYONE
   city: City = City.GLOBAL

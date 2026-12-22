@@ -31,7 +31,7 @@ async def detect_beacon(
     raise HTTPException(
       status.HTTP_400_BAD_REQUEST, detail="uuid, major and minor required"
     )
-  result = await run_db(session, service.detect_beacon, uuid, major, minor)
+  result = await run_db(session, service.detect_beacon, user_id, uuid, major, minor)
   return result
 
 
