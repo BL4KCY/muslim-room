@@ -6,7 +6,7 @@ from app.modules.beacons.schema import BeaconNestedCreate
 from app.modules.trackvote.model import Visibility, VoteLicense
 from app.modules.users.types import City
 
-EventName = Annotated[
+EventTitle = Annotated[
   str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)
 ]
 
@@ -15,7 +15,7 @@ class EventCreate(BaseModel):
   model_config = ConfigDict(
     json_schema_extra={
       "example": {
-        "name": "Friday",
+        "title": "Friday",
         "visibility": "public",
         "vote_license": "everyone",
         "city": "Casablanca",
@@ -32,7 +32,7 @@ class EventCreate(BaseModel):
     }
   )
 
-  name: EventName
+  title: EventTitle
   visibility: Visibility = Visibility.PUBLIC
   vote_license: VoteLicense = VoteLicense.EVERYONE
   city: City = City.GLOBAL
@@ -40,7 +40,7 @@ class EventCreate(BaseModel):
 
 
 class EventUpdate(BaseModel):
-  name: EventName | None = None
+  title: EventTitle | None = None
   visibility: Visibility | None = None
   vote_license: VoteLicense | None = None
   city: City | None = None
@@ -77,7 +77,7 @@ class EventSummary(BaseModel):
 
   id: int
   owner_id: int
-  name: str
+  title: str
   visibility: Visibility
   vote_license: VoteLicense
   city: City

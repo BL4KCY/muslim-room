@@ -58,7 +58,7 @@ URL = "/api/v1/trackvote"
 
 def make(client, users, **fields) -> int:
   response = client.post(
-    URL, json={"name": "Friday", **fields}, headers=users["alice"]["headers"]
+    URL, json={"title": "Friday", **fields}, headers=users["alice"]["headers"]
   )
   assert response.status_code == 201, response.text
   return response.json()["id"]

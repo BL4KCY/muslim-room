@@ -47,7 +47,7 @@ def _beacon_response(beacon: Beacon, event=None) -> BeaconResponse:
 def _event_response(event) -> AssociatedEventResponse:
   return AssociatedEventResponse(
     id=event.id,
-    title=event.name,
+    title=event.title,
     description=event.description,
     starts_at=event.starts_at.isoformat() if event.starts_at is not None else None,
     ends_at=event.ends_at.isoformat() if event.ends_at is not None else None,
