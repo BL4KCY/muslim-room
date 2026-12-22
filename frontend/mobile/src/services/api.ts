@@ -39,9 +39,42 @@ const SECURE_STORE_CACHED_USER_KEY = 'quran_room_cached_user';
 const SECURE_STORE_LAST_USER_KEY = 'quran_room_last_offline_user';
 
 let mobileAccessToken: string | null = null;
+// Who the queued action logs belong to.
+let mobileActionUserId: number | null = null;
 
-const MOBILE_DEVICE_UUID = 'rn-mobile-device-7a24f1';
+const SECURE_STORE_DEVICE_ID_KEY = 'quran_room_device_id';
 const MOBILE_APP_VERSION = '1.0.0';
+
+function createDeviceId(): string {
+  // Identifies an install in the backend logs. Not a secret, so Math.random is enough.
+  const part = () => Math.random().toString(36).slice(2, 12).padEnd(10, '0');
+  return `rn-${part()}${part()}`;
+}
+
+let mobileDeviceId = createDeviceId();
+
+/** Resolves once the ID saved by a previous launch (if any) is loaded. */
+const mobileDeviceIdReady: Promise<void> = (async () => {
+  if (Platform.OS === 'web') return;
+  try {
+    const saved = await SecureStore.getItemAsync(SECURE_STORE_DEVICE_ID_KEY);
+    if (saved) {
+      mobileDeviceId = saved;
+    } else {
+      await SecureStore.setItemAsync(SECURE_STORE_DEVICE_ID_KEY, mobileDeviceId);
+    }
+  } catch {
+    // Keep the in-memory ID if the keystore is unavailable
+  }
+})();
+
+function getMobileClientInfo() {
+  return {
+    platform: Platform.OS === 'ios' ? 'ios' : 'android',
+    device: mobileDeviceId,
+    app_version: MOBILE_APP_VERSION,
+  };
+}
 
 export function setMobileAuthToken(token: string | null): void {
   mobileAccessToken = token;
@@ -68,6 +101,10 @@ export function getMobileAuthToken(): string | null {
 export async function persistMobileCachedUser(
   user: MobileCurrentUser | null
 ): Promise<void> {
+  if (user) {
+    mobileActionUserId = user.id;
+    scheduleActionFlush();
+  }
   if (Platform.OS === 'web') return;
   try {
     if (user && Number.isInteger(user.id) && user.id > 0) {
@@ -184,6 +221,7 @@ async function readMobileCachedUser(): Promise<MobileCurrentUser | null> {
 
 export function clearMobileSession(): void {
   mobileAccessToken = null;
+  mobileActionUserId = null;
   if (Platform.OS !== 'web') {
     void SecureStore.deleteItemAsync(SECURE_STORE_TOKEN_KEY).catch(() => {
       // Ignore deletion failure when key does not exist
@@ -191,6 +229,31 @@ export function clearMobileSession(): void {
     void SecureStore.deleteItemAsync(SECURE_STORE_CACHED_USER_KEY).catch(() => {
       // Ignore deletion failure when key does not exist
     });
+  }
+}
+
+/**
+ * Signs out: ends the session on the backend, so a copied token stops working,
+ * then forgets it here. Offline, the token stays valid until it expires.
+ */
+export async function logoutMobile(): Promise<void> {
+  const token = mobileAccessToken;
+  if (!token) {
+    clearMobileSession();
+    return;
+  }
+  const headers = buildMobileHeaders();
+  // Taken before clearing: the last actions still belong to this session.
+  const pendingActions = flushMobileActions(headers);
+  clearMobileSession();
+  await pendingActions;
+  try {
+    await mobileFetch(`${getMobileApiBaseUrl()}/auth/logout`, {
+      method: 'POST',
+      headers,
+    });
+  } catch {
+    // Already signed out on this device
   }
 }
 
@@ -203,11 +266,13 @@ export function maskEmailMobile(email: string): string {
   return `${local.charAt(0)}***@${domain.charAt(0)}***`;
 }
 
-export function buildMobileHeaders(platform: 'ios' | 'android' = 'android'): Record<string, string> {
+export function buildMobileHeaders(
+  platform: 'ios' | 'android' = Platform.OS === 'ios' ? 'ios' : 'android'
+): Record<string, string> {
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
     'X-Platform': platform,
-    'X-Device': MOBILE_DEVICE_UUID,
+    'X-Device': mobileDeviceId,
     'X-App-Version': MOBILE_APP_VERSION,
     'X-Request-Id': `rn-req-${Date.now()}`,
   };
@@ -827,7 +892,11 @@ export class PlaylistRealtimeClient {
         this.dispose();
         return;
       }
-      this.sendRaw({ type: 'auth', token: currentToken });
+      this.sendRaw({
+        type: 'auth',
+        token: currentToken,
+        client: getMobileClientInfo(),
+      });
     };
 
     socket.onmessage = (event) => {
@@ -1031,6 +1100,7 @@ export async function saveMobileCustomDisplayName(
       // Ignore keystore write error
     }
   }
+  trackMobileAction('profile.rename');
   return cleaned;
 }
 
@@ -1073,6 +1143,7 @@ export async function pickAndPersistMobileAvatar(userId: string): Promise<{
   }
 
   const pickedUri = result.assets[0].uri;
+  trackMobileAction('profile.avatar_change');
   if (Platform.OS === 'web') {
     return { canceled: false, permissionDenied: false, uri: pickedUri };
   }
@@ -1110,6 +1181,7 @@ export async function pickAndPersistMobileAvatar(userId: string): Promise<{
 }
 
 export async function clearSavedMobileAvatar(userId: string): Promise<void> {
+  trackMobileAction('profile.avatar_reset');
   if (Platform.OS === 'web') return;
   const storageKey = getAvatarStorageKey(userId);
   try {
@@ -1461,6 +1533,7 @@ export async function recordMobileRecentRecitation(
   entry: Omit<MobileRecentRecitation, 'key' | 'playedAt'>
 ): Promise<MobileRecentRecitation[]> {
   const key = `${entry.reciterId}-${entry.moshafId}-${entry.surahNumber}`;
+  trackMobileAction('playback.start', key);
   const newItem: MobileRecentRecitation = {
     ...entry,
     key,
@@ -1490,6 +1563,7 @@ export async function recordMobileRecentRecitation(
 export async function clearMobileRecentRecitations(
   userId: string
 ): Promise<void> {
+  trackMobileAction('history.clear');
   if (Platform.OS === 'web') {
     inMemoryRecentFallback = [];
     return;
@@ -1672,6 +1746,7 @@ export async function saveMobileFavoriteReciterId(
 ): Promise<void> {
   const cleanId = reciterId.trim();
   if (!/^[a-z0-9_-]{2,32}$/i.test(cleanId)) return;
+  trackMobileAction('reciter.favorite', cleanId);
   if (Platform.OS === 'web') {
     inMemoryFavoriteReciterId = cleanId;
     return;
@@ -1757,6 +1832,7 @@ export async function recordMobileSearchHistoryItem(
     entry.kind === 'surah'
       ? `surah-${entry.surahNumber}`
       : `reciter-${entry.reciterId}`;
+  trackMobileAction('search.select', key);
   const newItem: MobileSearchHistoryItem =
     entry.kind === 'surah'
       ? {
@@ -1781,12 +1857,14 @@ export async function removeMobileSearchHistoryItem(
   userId: string,
   key: string
 ): Promise<MobileSearchHistoryItem[]> {
+  trackMobileAction('search.remove', key);
   const existing = await loadMobileSearchHistory(userId);
   const updated = existing.filter((item) => item.key !== key);
   return persistMobileSearchHistory(userId, updated);
 }
 
 export async function clearMobileSearchHistory(userId: string): Promise<void> {
+  trackMobileAction('search.clear');
   if (Platform.OS === 'web') {
     inMemorySearchHistoryFallback = [];
     return;
@@ -2099,7 +2177,7 @@ export class VoteRoomRealtimeClient {
         this.dispose();
         return;
       }
-      this.sendRaw({ type: 'auth', token });
+      this.sendRaw({ type: 'auth', token, client: getMobileClientInfo() });
     };
 
     socket.onmessage = (event) => {
@@ -2334,6 +2412,11 @@ export async function mobileFetch(
   url: string,
   init?: RequestInit
 ): Promise<Response> {
+  await mobileDeviceIdReady;
+  if (init?.headers && 'X-Device' in init.headers) {
+    // The headers may have been built before the saved ID was loaded.
+    init = { ...init, headers: { ...init.headers, 'X-Device': mobileDeviceId } };
+  }
   let res: Response;
   try {
     res = await fetch(url, init);
@@ -2861,6 +2944,7 @@ export async function activateMobilePremiumMock(
   const safePlanId: PremiumPlanTierId = isValidPremiumPlanTierId(planId)
     ? planId
     : 'yearly';
+  trackMobileAction('premium.activate', safePlanId);
   const planOption =
     getPremiumPlanOptionById(safePlanId) || MOCK_PREMIUM_PLANS[1];
   const now = Date.now();
@@ -2902,6 +2986,7 @@ export async function activateMobilePremiumMock(
 export async function cancelMobilePremiumMock(
   userId: string
 ): Promise<MobilePremiumSubscription> {
+  trackMobileAction('premium.cancel');
   const freeSub: MobilePremiumSubscription = { ...FREE_SUBSCRIPTION_STATE };
 
   if (Platform.OS === 'web') {
@@ -3204,6 +3289,7 @@ export async function removeMobileOfflineDownload(
   userId: string,
   key: string
 ): Promise<MobileOfflineDownload[]> {
+  trackMobileAction('download.remove', key);
   const existing = await loadMobileOfflineDownloads(userId);
   const target = existing.find((d) => d.key === key);
 
@@ -3227,3 +3313,123 @@ export async function removeMobileOfflineDownload(
   return remaining;
 }
 
+// ============================================================================
+// Action Log: actions that never call the API are reported to `/logs/actions`
+// ============================================================================
+
+interface PendingMobileAction {
+  userId: number;
+  name: string;
+  occurred_at: string;
+  target?: string;
+}
+
+const ACTION_FLUSH_DELAY_MS = 5_000;
+const MAX_ACTIONS_PER_REQUEST = 100;
+const MAX_PENDING_ACTIONS = 1_000;
+
+let pendingActions: PendingMobileAction[] = [];
+let pendingActionsLoaded: Promise<void> | null = null;
+let actionFlushTimer: ReturnType<typeof setTimeout> | null = null;
+let actionFlushRunning: Promise<void> | null = null;
+
+function getPendingActionsFile(): File {
+  return new File(Paths.document, 'pending_actions.json');
+}
+
+function loadPendingActions(): Promise<void> {
+  pendingActionsLoaded ??= (async () => {
+    if (Platform.OS === 'web') return;
+    try {
+      const file = getPendingActionsFile();
+      if (!file.exists) return;
+      const saved = JSON.parse(await file.text()) as unknown;
+      if (Array.isArray(saved)) {
+        pendingActions = [...(saved as PendingMobileAction[]), ...pendingActions];
+      }
+    } catch {
+      // A damaged file must not stop new actions from being logged
+    }
+  })();
+  return pendingActionsLoaded;
+}
+
+async function savePendingActions(): Promise<void> {
+  if (Platform.OS === 'web') return;
+  try {
+    await getPendingActionsFile().write(JSON.stringify(pendingActions));
+  } catch {
+    // Still in memory for this launch
+  }
+}
+
+/** Queues a local action. Never throws or waits: logging must not slow the app. */
+export function trackMobileAction(name: string, target?: string): void {
+  const occurredAt = new Date().toISOString();
+  void (async () => {
+    // Offline there is no session, so use the last user known on this device.
+    const userId = mobileActionUserId ?? (await readLastKnownOfflineUser())?.id;
+    if (!userId) return;
+    await loadPendingActions();
+    pendingActions.push({
+      userId,
+      name,
+      occurred_at: occurredAt,
+      ...(target ? { target: target.slice(0, 100) } : {}),
+    });
+    pendingActions = pendingActions.slice(-MAX_PENDING_ACTIONS);
+    await savePendingActions();
+    scheduleActionFlush();
+  })();
+}
+
+function scheduleActionFlush(): void {
+  if (actionFlushTimer) return;
+  actionFlushTimer = setTimeout(() => {
+    actionFlushTimer = null;
+    if (mobileAccessToken) void flushMobileActions(buildMobileHeaders());
+  }, ACTION_FLUSH_DELAY_MS);
+}
+
+/** Sends the current user's queued actions; anything not accepted stays queued. */
+function flushMobileActions(headers: Record<string, string>): Promise<void> {
+  const userId = mobileActionUserId;
+  actionFlushRunning ??= sendPendingActions(userId, headers).finally(() => {
+    actionFlushRunning = null;
+  });
+  return actionFlushRunning;
+}
+
+async function sendPendingActions(
+  userId: number | null,
+  headers: Record<string, string>
+): Promise<void> {
+  await loadPendingActions();
+  while (true) {
+    // Only this user's: the backend logs them under the account of the token.
+    const batch = pendingActions
+      .filter((action) => action.userId === userId)
+      .slice(0, MAX_ACTIONS_PER_REQUEST);
+    if (batch.length === 0) return;
+    try {
+      const res = await mobileFetch(`${getMobileApiBaseUrl()}/logs/actions`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          actions: batch.map(({ userId: _owner, ...action }) => action),
+        }),
+      });
+      // 422: the server will never accept this batch, so don't retry it forever.
+      if (!res.ok && res.status !== 422) return;
+    } catch {
+      return;
+    }
+    pendingActions = pendingActions.filter((action) => !batch.includes(action));
+    await savePendingActions();
+  }
+}
+
+// Back online: send what was queued while offline.
+subscribeMobileConnectivity((isOffline) => {
+  if (!isOffline) scheduleActionFlush();
+});

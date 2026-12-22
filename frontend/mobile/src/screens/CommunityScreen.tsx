@@ -75,6 +75,7 @@ import {
   unvoteSuggestionMobile,
   updateVoteEventMobile,
   voteSuggestionMobile,
+  trackMobileAction,
 } from '../services/api';
 
 type RoomFilterTab = 'all' | 'joined' | 'public';
@@ -553,6 +554,10 @@ export const CommunityScreen: React.FC<CommunityScreenProps> = ({
       } else {
         roomPlayer.pause();
       }
+      trackMobileAction(
+        nextPlaying ? 'playback.resume' : 'playback.pause',
+        `room:${cur.id}`
+      );
       if (cur.is_owner) {
         wsClientRef.current?.sendPlaybackSync(cur.id, {
           reciter_id: cur.now_playing.reciter_id,
