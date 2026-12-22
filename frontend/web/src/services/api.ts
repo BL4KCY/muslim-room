@@ -919,7 +919,7 @@ export interface ApiWebVoteSuggestion extends ApiWebTrackRef {
 export interface ApiWebVoteEventSummary {
   id: number;
   owner_id: number;
-  name: string;
+  title: string;
   visibility: WebVoteVisibility;
   vote_license: WebVoteLicense;
   version: number;
@@ -953,7 +953,7 @@ export function getWebVoteEvent(eventId: number): Promise<ApiWebVoteEventDetail>
 }
 
 export function createWebVoteEvent(payload: {
-  name: string;
+  title: string;
   visibility: WebVoteVisibility;
   vote_license: WebVoteLicense;
 }): Promise<ApiWebVoteEventDetail> {
@@ -963,7 +963,7 @@ export function createWebVoteEvent(payload: {
 export function updateWebVoteEvent(
   eventId: number,
   payload: {
-    name?: string;
+    title?: string;
     visibility?: WebVoteVisibility;
     vote_license?: WebVoteLicense;
   }
