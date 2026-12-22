@@ -28,3 +28,5 @@ skills-lock.json
 AGENTS.md
 TASKS.md
 en.subject.pdf
+# Local database
+dev.db
