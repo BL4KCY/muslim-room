@@ -23,6 +23,10 @@ class UserBase(SQLModel):
 
   is_pro: bool = False
 
+  pro_started_at: datetime | None = None
+
+  pro_ends_at: datetime | None = None
+
   download_count: int = 0
 
   join_method: JoinMethod
