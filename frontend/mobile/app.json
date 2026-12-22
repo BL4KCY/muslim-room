@@ -25,7 +25,8 @@
           "neverForLocation": false,
           "bluetoothAlwaysPermission": "Muslim Room uses Bluetooth to find the Majlis near you."
         }
-      ]
+      ],
+      "./plugins/withBeaconScan"
     ],
     "extra": {
       "eas": {
