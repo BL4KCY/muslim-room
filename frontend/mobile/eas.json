@@ -14,7 +14,7 @@
         "buildType": "apk"
       },
       "env": {
-        "EXPO_PUBLIC_API_URL": "https://francis-travelling-buses-premises.trycloudflare.com"
+        "EXPO_PUBLIC_API_URL": "https://entire-wind-hazardous-productions.trycloudflare.com"
       }
     },
     "production": {

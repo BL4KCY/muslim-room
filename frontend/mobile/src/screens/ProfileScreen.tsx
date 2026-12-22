@@ -51,6 +51,7 @@ import {
   syncMobileNotificationReminders,
 } from '../services/api';
 import { PremiumActivationModal } from '../components/PremiumActivationModal';
+import { PRIVACY_POLICY } from '../content/privacy';
 import {
   FAMOUS_RECITERS,
   detectMobileTrackRiwayah,
@@ -151,6 +152,7 @@ type SettingsModalType =
   | 'resetPassword'
   | 'notifications'
   | 'generalSettings'
+  | 'privacyPolicy'
   | 'signOutConfirm';
 
 interface ProfileScreenProps {
@@ -1220,6 +1222,25 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
               </View>
             </TouchableOpacity>
 
+            {/* 4b. Privacy Policy */}
+            <TouchableOpacity
+              style={[styles.menuOptionRow, isRtl && styles.rtlRow]}
+              onPress={() => setActiveModal('privacyPolicy')}
+              activeOpacity={0.7}
+            >
+              <View style={[styles.menuRowLeftGroup, isRtl && styles.rtlRow]}>
+                <GlobeIcon size={20} color="#8A9E96" />
+                <Text style={styles.menuOptionLabel}>
+                  {PRIVACY_POLICY[lang].heading}
+                </Text>
+              </View>
+              <View
+                style={[styles.chevronArrowBox, isRtl && styles.chevronFlipped]}
+              >
+                <ChevronRightIcon size={16} color="#6B8E7C" />
+              </View>
+            </TouchableOpacity>
+
             {/* 5. تسجيل الخروج */}
             <TouchableOpacity
               style={[styles.menuOptionRow, isRtl && styles.rtlRow]}
@@ -2081,6 +2102,64 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
               >
                 <Text style={styles.primaryActionButtonText}>{t.close}</Text>
               </TouchableOpacity>
+            </ScrollView>
+          </TouchableOpacity>
+        </TouchableOpacity>
+      </Modal>
+
+      <Modal
+        visible={activeModal === 'privacyPolicy'}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setActiveModal('none')}
+      >
+        <TouchableOpacity
+          style={styles.modalBackdrop}
+          activeOpacity={1}
+          onPress={() => setActiveModal('none')}
+        >
+          <TouchableOpacity
+            style={styles.modalSheet}
+            activeOpacity={1}
+            onPress={(e) => e.stopPropagation()}
+          >
+            <ScrollView contentContainerStyle={{ padding: 20, paddingBottom: 32 }}>
+              <Text
+                style={[
+                  { fontSize: 20, fontWeight: '800', color: '#F0CE63' },
+                  isRtl && { textAlign: 'right' },
+                ]}
+              >
+                {PRIVACY_POLICY[lang].heading}
+              </Text>
+              <Text
+                style={[
+                  { fontSize: 12, color: '#6B8E7C', marginTop: 4, marginBottom: 16 },
+                  isRtl && { textAlign: 'right' },
+                ]}
+              >
+                {PRIVACY_POLICY[lang].updated}
+              </Text>
+              {PRIVACY_POLICY[lang].sections.map((sec) => (
+                <View key={sec.title} style={{ marginBottom: 14 }}>
+                  <Text
+                    style={[
+                      { fontSize: 14, fontWeight: '700', color: '#EEECE4', marginBottom: 4 },
+                      isRtl && { textAlign: 'right' },
+                    ]}
+                  >
+                    {sec.title}
+                  </Text>
+                  <Text
+                    style={[
+                      { fontSize: 13, lineHeight: 20, color: '#8A9E96' },
+                      isRtl && { textAlign: 'right' },
+                    ]}
+                  >
+                    {sec.body}
+                  </Text>
+                </View>
+              ))}
             </ScrollView>
           </TouchableOpacity>
         </TouchableOpacity>
