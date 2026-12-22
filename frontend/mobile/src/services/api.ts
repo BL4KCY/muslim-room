@@ -1825,7 +1825,7 @@ export interface ApiVoteSuggestion extends ApiTrackRef {
 export interface ApiVoteEventSummary {
   id: number;
   owner_id: number;
-  name: string;
+  title: string;
   visibility: TrackVoteVisibility;
   vote_license: TrackVoteLicense;
   version: number;
@@ -1881,7 +1881,7 @@ export function detectBeaconMobile(
 }
 
 export function createVoteEventMobile(payload: {
-  name: string;
+  title: string;
   visibility: TrackVoteVisibility;
   vote_license: TrackVoteLicense;
   beacon?: ApiBeaconInput;
@@ -1892,7 +1892,7 @@ export function createVoteEventMobile(payload: {
 export function updateVoteEventMobile(
   eventId: number,
   payload: {
-    name?: string;
+    title?: string;
     visibility?: TrackVoteVisibility;
     vote_license?: TrackVoteLicense;
   }
