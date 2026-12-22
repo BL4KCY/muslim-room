@@ -1,3 +1,4 @@
+from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from secrets import compare_digest
 from typing import Annotated
@@ -20,7 +21,11 @@ from app.exceptions.credentials import (
 )
 from app.modules.auth.schema import TokenData
 from app.modules.users.model import User
-from app.modules.users.repository import FREE_DOWNLOAD_LIMIT, try_consume_download
+from app.modules.users.repository import (
+  FREE_DOWNLOAD_LIMIT,
+  lock_user,
+  try_consume_download,
+)
 from app.modules.users.schema import (
   DownloadResponse,
   UserCreate,
@@ -28,11 +33,18 @@ from app.modules.users.schema import (
   UserResponse,
   UserUpdate,
 )
-from app.modules.users.types import JoinMethod, Username
+from app.modules.users.types import JoinMethod, ProPlan, Username
 from app.utils.code_generator import generate_verification_code
 from app.utils.email_send import send_verification_email
 
 app_settings = get_settings()
+
+# None: no end date.
+PRO_PLAN_DURATIONS = {
+  ProPlan.MONTHLY: timedelta(days=30),
+  ProPlan.YEARLY: timedelta(days=365),
+  ProPlan.LIFETIME: None,
+}
 
 
 def verification_code_key(user_id: int) -> str:
@@ -215,8 +227,46 @@ def consume_download(user: User, session: SessionDep) -> DownloadResponse:
       detail=f"Free users are limited to {FREE_DOWNLOAD_LIMIT} downloads",
     )
   session.refresh(user)
-  remaining = None if user.is_pro else max(FREE_DOWNLOAD_LIMIT - count, 0)
+  remaining = None if user.has_active_pro else max(FREE_DOWNLOAD_LIMIT - count, 0)
   return DownloadResponse(download_count=count, remaining=remaining)
+
+
+def activate_pro(user: User, plan: ProPlan, session: SessionDep) -> User:
+  """Simulated purchase (no payment). Renewing adds time to what is left."""
+  lock_user(session, user)
+  now = datetime.now(UTC)
+  duration = PRO_PLAN_DURATIONS[plan]
+  active = user.has_active_pro
+
+  if active and user.pro_ends_at is None:
+    if duration is not None:
+      raise HTTPException(status.HTTP_409_CONFLICT, detail="already lifetime pro")
+    return user
+
+  if not active:
+    user.pro_started_at = now
+  if duration is None:
+    user.pro_ends_at = None
+  else:
+    current_end = user.pro_ends_at if active else now
+    if current_end.tzinfo is None:
+      current_end = current_end.replace(tzinfo=UTC)
+    user.pro_ends_at = current_end + duration
+  user.is_pro = True
+  session.add(user)
+  session.commit()
+  session.refresh(user)
+  return user
+
+
+def cancel_pro(user: User, session: SessionDep) -> User:
+  user.is_pro = False
+  user.pro_started_at = None
+  user.pro_ends_at = None
+  session.add(user)
+  session.commit()
+  session.refresh(user)
+  return user
 
 
 # ****************************| token |****************************#
