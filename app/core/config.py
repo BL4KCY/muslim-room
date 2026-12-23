@@ -24,6 +24,8 @@ class Settings(BaseSettings):
   port: int = 8000
   app_public_url: str = "http://localhost:8000"
   google_post_login_redirect: str = "http://localhost:5173"
+  # App links that may receive a token after Google sign-in. Exact matches only.
+  google_mobile_redirects: list[str] = ["quranroom://auth/google"]
 
   # Database
   database_url: str

@@ -2,7 +2,14 @@ from datetime import datetime
 
 from pydantic import AliasChoices, BaseModel, ConfigDict, EmailStr, Field
 
-from app.modules.users.types import City, FullName, JoinMethod, ProPlan, Username
+from app.modules.users.types import (
+  City,
+  FullName,
+  JoinMethod,
+  Password,
+  ProPlan,
+  Username,
+)
 
 
 class UserBase(BaseModel):
