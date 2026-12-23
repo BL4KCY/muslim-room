@@ -45,12 +45,14 @@ export interface MobileUser {
 
 interface AuthScreenProps {
   lang: MobileLanguage;
+  sessionExpired: boolean;
   onToggleLang: () => void;
   onLoginSuccess: (user: MobileUser) => void;
 }
 
 export const AuthScreen: React.FC<AuthScreenProps> = ({
   lang,
+  sessionExpired,
   onToggleLang,
   onLoginSuccess,
 }) => {
@@ -60,7 +62,9 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   const [username, setUsername] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [errorMessage, setErrorMessage] = useState<string | null>(
+    sessionExpired ? t.sessionExpired : null
+  );
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isGoogleSubmitting, setIsGoogleSubmitting] = useState(false);
   const [pendingVerification, setPendingVerification] = useState<{

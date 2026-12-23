@@ -4,22 +4,19 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import RedirectResponse
 from redis_fastapi import AsyncRedisDep
 
-from app.core.action_log import log_action
 from app.core.config import get_settings
 from app.core.cookie_auth import clear_auth_cookies, set_auth_cookies
 from app.core.oauth import oauth
 from app.core.rate_limit import make_rate_limit
 from app.core.session_store import (
-  InvalidSession,
-  SessionReuseDetected,
   create_session,
   revoke_session,
   revoke_user_sessions,
-  rotate_refresh,
 )
 from app.dependences import SessionDep
 from app.modules.auth.schema import (
   ForgotPasswordRequest,
+  MobileToken,
   ResendVerificationRequest,
   ResetPasswordRequest,
   Token,
@@ -28,10 +25,13 @@ from app.modules.auth.service import (
   MOBILE_GOOGLE_REDIRECT,
   create_google_code,
   exchange_google_code,
+  get_mobile_token,
   get_token,
   google_sign_in,
   issue_access_token,
   mobile_google_link,
+  renew_mobile_token,
+  renew_session,
   request_password_reset,
   reset_password,
 )
@@ -50,6 +50,8 @@ login_rate_limit = make_rate_limit(5, 60)
 register_rate_limit = make_rate_limit(5, 60)
 forgot_password_rate_limit = make_rate_limit(5, 60)
 google_rate_limit = make_rate_limit(20, 60)
+# Phones on one mobile network can share an IP address.
+mobile_refresh_rate_limit = make_rate_limit(30, 60)
 # Session key: set while a Google login started by the mobile app is running.
 MOBILE_CHALLENGE = "google_mobile_challenge"
 
@@ -80,22 +82,35 @@ async def refresh(
   if not refresh_token:
     raise HTTPException(status_code=401, detail="invalid credentials")
   try:
-    sid, new_refresh, user_id, _family = await rotate_refresh(redis, refresh_token)
-  except (InvalidSession, SessionReuseDetected) as exc:
-    if isinstance(exc, SessionReuseDetected):
-      # A rotated token came back: likely theft. Its sessions are now revoked.
-      log_action(
-        "refresh_token_reuse", ip=request.client.host if request.client else None
-      )
+    userdb, sid, new_refresh = await renew_session(
+      refresh_token, request, session, redis
+    )
+  except HTTPException:
     clear_auth_cookies(response)
-    raise HTTPException(status_code=401, detail="invalid credentials") from None
-  userdb = session.get(User, user_id)
-  if userdb is None:
-    clear_auth_cookies(response)
-    raise HTTPException(status_code=401, detail="invalid credentials")
-  request.state.user_id = userdb.id
+    raise
   token = issue_access_token(userdb, sid)
   set_auth_cookies(response, token.access_token, new_refresh)
+  return token
+
+
+@router.post(
+  "/mobile/token",
+  response_model=MobileToken,
+  dependencies=[Depends(login_rate_limit)],
+  summary="Mobile app: login with username or email",
+)
+async def mobile_login(token: Annotated[MobileToken, Depends(get_mobile_token)]):
+  return token
+
+
+@router.post(
+  "/mobile/refresh",
+  response_model=MobileToken,
+  dependencies=[Depends(mobile_refresh_rate_limit)],
+  summary="Mobile app: swap a refresh token for new tokens",
+)
+async def mobile_refresh(token: Annotated[MobileToken, Depends(renew_mobile_token)]):
+  """Each refresh token works once. Sending an old one ends the session."""
   return token
 
 
@@ -175,11 +190,11 @@ async def google_callback(request: Request, session: SessionDep, redis: AsyncRed
 
 @router.post(
   "/google/exchange",
-  response_model=Token,
+  response_model=MobileToken,
   dependencies=[Depends(google_rate_limit)],
   summary="Mobile app: swap a Google login code for a token",
 )
-async def google_exchange(token: Annotated[Token, Depends(exchange_google_code)]):
+async def google_exchange(token: Annotated[MobileToken, Depends(exchange_google_code)]):
   return token
 
 

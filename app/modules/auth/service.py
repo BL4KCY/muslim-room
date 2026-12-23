@@ -12,16 +12,26 @@ from fastapi.security import OAuth2PasswordRequestForm
 from pydantic import TypeAdapter, ValidationError
 from redis_fastapi import AsyncRedisDep
 
+from app.core.action_log import log_action
 from app.core.config import get_settings
 from app.core.cookie_auth import set_auth_cookies
 from app.core.oauth import oauth
 from app.core.rate_limit import limit_password_attempts
 from app.core.security import create_access_token, hash_password, verify_password
-from app.core.session_store import create_session, digest, revoke_user_sessions
+from app.core.session_store import (
+  InvalidSession,
+  SessionReuseDetected,
+  create_session,
+  digest,
+  revoke_user_sessions,
+  rotate_refresh,
+)
 from app.dependences import SessionDep
 from app.modules.auth.schema import (
   ForgotPasswordRequest,
   GoogleExchangeRequest,
+  MobileToken,
+  RefreshRequest,
   ResetPasswordRequest,
   Token,
 )
@@ -83,13 +93,12 @@ def username_from_email(email: str, session: SessionDep) -> str:
   return candidate
 
 
-async def get_token(
+async def check_login(
   user_form: Annotated[OAuth2PasswordRequestForm, Depends()],
   request: Request,
-  response: Response,
   session: SessionDep,
   redis: AsyncRedisDep,
-) -> Token:
+) -> User:
   # Accept either an email address or a username as the identifier.
   identifier = user_form.username
   # Unknown accounts are limited too, so the limit does not reveal who exists.
@@ -113,11 +122,57 @@ async def get_token(
   if not userdb.is_verified:
     # Correct credentials, but the account still needs email verification.
     raise unverified_exception
+  return userdb
 
+
+async def get_token(
+  userdb: Annotated[User, Depends(check_login)],
+  response: Response,
+  redis: AsyncRedisDep,
+) -> Token:
   sid, refresh_token = await create_session(redis, userdb.id)
   token = issue_access_token(userdb, sid)
   set_auth_cookies(response, token.access_token, refresh_token)
   return token
+
+
+def mobile_token(user: User, sid: str, refresh_token: str) -> MobileToken:
+  token = issue_access_token(user, sid)
+  return MobileToken(**token.model_dump(), refresh_token=refresh_token)
+
+
+async def get_mobile_token(
+  userdb: Annotated[User, Depends(check_login)], redis: AsyncRedisDep
+) -> MobileToken:
+  sid, refresh_token = await create_session(redis, userdb.id)
+  return mobile_token(userdb, sid, refresh_token)
+
+
+async def renew_session(
+  refresh_token: str, request: Request, session: SessionDep, redis: AsyncRedisDep
+) -> tuple[User, str, str]:
+  """Replace a refresh token; returns the user, session ID and new token."""
+  try:
+    sid, new_refresh, user_id, _family = await rotate_refresh(redis, refresh_token)
+  except SessionReuseDetected:
+    # A rotated token came back: likely theft. Its sessions are now revoked.
+    log_action(
+      "refresh_token_reuse", ip=request.client.host if request.client else None
+    )
+    raise credentials_exception from None
+  except InvalidSession:
+    raise credentials_exception from None
+  userdb = session.get(User, user_id)
+  if userdb is None:
+    raise credentials_exception
+  request.state.user_id = userdb.id
+  return userdb, sid, new_refresh
+
+
+async def renew_mobile_token(
+  body: RefreshRequest, request: Request, session: SessionDep, redis: AsyncRedisDep
+) -> MobileToken:
+  return mobile_token(*await renew_session(body.refresh_token, request, session, redis))
 
 
 def usable_full_name(*candidates: str) -> str:
@@ -214,7 +269,7 @@ async def exchange_google_code(
   request: Request,
   session: SessionDep,
   redis: AsyncRedisDep,
-) -> Token:
+) -> MobileToken:
   # getdel: a code works once, even if the secret is wrong.
   stored = await redis.getdel(google_code_key(body.code))
   if isinstance(stored, bytes):
@@ -230,8 +285,8 @@ async def exchange_google_code(
       status.HTTP_400_BAD_REQUEST, detail="invalid or expired login code"
     )
   request.state.user_id = user.id
-  sid, _ = await create_session(redis, user.id)
-  return issue_access_token(user, sid)
+  sid, refresh_token = await create_session(redis, user.id)
+  return mobile_token(user, sid, refresh_token)
 
 
 def password_reset_key(token: str) -> str:

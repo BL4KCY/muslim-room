@@ -4,6 +4,7 @@ export const MOBILE_TRANSLATIONS = {
   en: {
     isRtl: false,
     langToggle: 'العربية',
+    sessionExpired: 'Your session expired. Please sign in again.',
     appName: 'Muslim Room',
     appTagline: 'Serene Quran Recitation Sanctuary',
     loginTitle: 'Sign In',
@@ -167,6 +168,7 @@ export const MOBILE_TRANSLATIONS = {
   ar: {
     isRtl: true,
     langToggle: 'English',
+    sessionExpired: 'انتهت جلستك. يرجى تسجيل الدخول مرة أخرى.',
     appName: 'غرفة المسلم',
     appTagline: 'واحة السكينة لتلاوة واستماع القرآن الكريم',
     loginTitle: 'تسجيل الدخول',

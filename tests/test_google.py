@@ -180,6 +180,8 @@ def test_mobile_login_returns_a_code_that_works_once(mobile, session, monkeypatc
   headers = {"Authorization": f"Bearer {response.json()['access_token']}"}
   me = mobile.get("/api/v1/users/me", headers=headers)
   assert me.json()["email"] == "new@example.com"
+  renewal = {"refresh_token": response.json()["refresh_token"]}
+  assert mobile.post("/api/v1/auth/mobile/refresh", json=renewal).status_code == 200
 
   assert exchange(mobile, link["code"]).status_code == 400
 
