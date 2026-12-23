@@ -81,10 +81,25 @@ class TerminalFormatter(logging.Formatter):
       if status >= 400:
         parts.append(_paint(f"req {entry['request_id']}", DIM))
     else:
-      parts += [_paint("EVENT", CYAN, 11), _paint(action, BOLD, 34)]
+      # These widths line the user up with the request lines.
+      parts += [_paint("EVENT", CYAN, 12), _paint(action, BOLD, 44)]
       parts += [_paint(user, CYAN, 8), _paint(platform, DIM, 8)]
       parts += [_paint(f"{k}={v}", DIM) for k, v in entry.items() if v is not None]
     return "  ".join(parts)
+
+
+class HideSocketNoise(logging.Filter):
+  """Hides what our ws.connect and ws.disconnect lines already say.
+
+  Refused connections and errors stay visible.
+  """
+
+  NOISE = frozenset(
+    {'%s - "WebSocket %s" [accepted]', "connection open", "connection closed"}
+  )
+
+  def filter(self, record: logging.LogRecord) -> bool:
+    return record.msg not in self.NOISE
 
 
 def setup_action_log() -> None:
@@ -95,6 +110,7 @@ def setup_action_log() -> None:
     handler.setFormatter(TerminalFormatter())
     # It would repeat every request.
     logging.getLogger("uvicorn.access").disabled = True
+    logging.getLogger("uvicorn.error").addFilter(HideSocketNoise())
   else:
     handler.setFormatter(logging.Formatter("%(message)s"))
   logger.addHandler(handler)

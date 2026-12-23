@@ -14,6 +14,7 @@ from starlette.websockets import WebSocketDisconnect
 from app.app import app
 from app.core.action_log import (
   HideQueryString,
+  HideSocketNoise,
   TerminalFormatter,
   log_action,
   setup_action_log,
@@ -292,6 +293,7 @@ def fresh_action_log(monkeypatch):
   monkeypatch.setattr(action_logger, "propagate", True)
   monkeypatch.setattr(access, "filters", [])
   monkeypatch.setattr(access, "disabled", False)
+  monkeypatch.setattr(logging.getLogger("uvicorn.error"), "filters", [])
   return access
 
 
@@ -342,3 +344,27 @@ def test_terminal_line_removes_control_characters():
   assert "a?[2Jb?" in line
   assert "room=x?y" in line
   assert "\n" not in line
+
+
+@pytest.mark.parametrize(
+  ("message", "shown"),
+  [
+    ('%s - "WebSocket %s" [accepted]', False),
+    ("connection open", False),
+    ("connection closed", False),
+    ('%s - "WebSocket %s" 403', True),
+    ("Exception in ASGI application\n", True),
+  ],
+)
+def test_only_routine_socket_lines_are_hidden(message, shown):
+  record = logging.LogRecord("uvicorn.error", logging.INFO, "", 0, message, None, None)
+  assert HideSocketNoise().filter(record) is shown
+
+
+def test_terminal_lines_are_aligned():
+  request = terminal_line(
+    action="a", method="GET", path="/", status=200, duration_ms=1, user_id=1
+  )
+  event = terminal_line(action="ws.connect", user_id=1)
+  plain = [re.sub(r"\x1b\[\d+m", "", line) for line in (request, event)]
+  assert plain[0].index("user 1") == plain[1].index("user 1")
