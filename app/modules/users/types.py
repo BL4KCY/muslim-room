@@ -5,8 +5,10 @@ from pydantic import Field
 
 Username = Annotated[str, Field(pattern=r"^[a-zA-Z][a-zA-Z0-9_]{2,19}$")]
 
+# Up to five words, with letters (and their accents) from any language.
+_NAME_WORD = r"\p{L}[\p{L}\p{M}]{0,29}"
 FullName = Annotated[
-  str, Field(pattern=r"^[a-zA-Z]{2,30}(?:[ '-][a-zA-Z]{2,30}){0,4}$")
+  str, Field(pattern=rf"^{_NAME_WORD}(?:[ '’-]{_NAME_WORD}){{0,4}}$")
 ]
 
 

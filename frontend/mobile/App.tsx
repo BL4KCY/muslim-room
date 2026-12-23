@@ -9,7 +9,6 @@ import {
   Platform,
 } from 'react-native';
 import { useFonts } from 'expo-font';
-import * as ExpoLinking from 'expo-linking';
 import { AuthScreen, MobileUser } from './src/screens/AuthScreen';
 import { HomeScreen } from './src/screens/HomeScreen';
 import { OfflineScreen } from './src/screens/OfflineScreen';
@@ -17,7 +16,6 @@ import { COLORS } from './src/theme/colors';
 import { MobileLanguage } from './src/i18n/translations';
 import {
   MobileOfflinePlan,
-  completeGoogleCallbackUrlMobile,
   isMobileCurrentlyOffline,
   loadMobileCustomDisplayName,
   loadMobileUserPlan,
@@ -62,44 +60,6 @@ export default function App() {
   useEffect(() => {
     let cancelled = false;
 
-    const handleDeepLinkUrl = async (incomingUrl: string | null) => {
-      if (!incomingUrl || !incomingUrl.includes('auth/google')) return false;
-      try {
-        const oauthUser = await completeGoogleCallbackUrlMobile(incomingUrl);
-        if (!cancelled && oauthUser) {
-          const uid = String(oauthUser.id);
-          const customName = await loadMobileCustomDisplayName(uid);
-          const dlCount =
-            typeof oauthUser.download_count === 'number' &&
-            Number.isInteger(oauthUser.download_count) &&
-            oauthUser.download_count >= 0
-              ? oauthUser.download_count
-              : 0;
-          await saveMobileBackendDownloadCount(uid, dlCount);
-          setUser({
-            id: uid,
-            displayName: customName || oauthUser.username,
-            maskedEmail: maskEmailMobile(oauthUser.email),
-            pictureUrl:
-              typeof oauthUser.picture_url === 'string' &&
-              oauthUser.picture_url.startsWith('https://')
-                ? oauthUser.picture_url
-                : null,
-            downloadCount: dlCount,
-            isPro: Boolean(
-              oauthUser.is_pro ||
-                oauthUser.plan === 'pro' ||
-                oauthUser.plan === 'premium'
-            ),
-          });
-          return true;
-        }
-      } catch {
-        // Handled by AuthScreen when triggered via openAuthSessionAsync
-      }
-      return false;
-    };
-
     (async () => {
       const knownOffline = await readLastKnownOfflineUser();
       if (!cancelled && knownOffline) {
@@ -115,46 +75,38 @@ export default function App() {
         });
       }
 
-      const initialUrl = await ExpoLinking.getInitialURL().catch(() => null);
-      const handledByOAuth = await handleDeepLinkUrl(initialUrl);
-      if (!handledByOAuth) {
-        const currentUser = await restoreMobileSession();
-        if (!cancelled && currentUser) {
-          const uid = String(currentUser.id);
-          const customName = await loadMobileCustomDisplayName(uid);
-          const dlCount =
-            typeof currentUser.download_count === 'number' &&
-            Number.isInteger(currentUser.download_count) &&
-            currentUser.download_count >= 0
-              ? currentUser.download_count
-              : 0;
-          await saveMobileBackendDownloadCount(uid, dlCount);
-          setUser({
-            id: uid,
-            displayName: customName || currentUser.username,
-            maskedEmail: maskEmailMobile(currentUser.email),
-            pictureUrl:
-              typeof currentUser.picture_url === 'string' &&
-              currentUser.picture_url.startsWith('https://')
-                ? currentUser.picture_url
-                : null,
-            downloadCount: dlCount,
-            isPro: Boolean(
-              currentUser.is_pro ||
-                currentUser.plan === 'pro' ||
-                currentUser.plan === 'premium'
-            ),
-          });
-        }
+      const currentUser = await restoreMobileSession();
+      if (!cancelled && currentUser) {
+        const uid = String(currentUser.id);
+        const customName = await loadMobileCustomDisplayName(uid);
+        const dlCount =
+          typeof currentUser.download_count === 'number' &&
+          Number.isInteger(currentUser.download_count) &&
+          currentUser.download_count >= 0
+            ? currentUser.download_count
+            : 0;
+        await saveMobileBackendDownloadCount(uid, dlCount);
+        setUser({
+          id: uid,
+          displayName: customName || currentUser.username,
+          maskedEmail: maskEmailMobile(currentUser.email),
+          pictureUrl:
+            typeof currentUser.picture_url === 'string' &&
+            currentUser.picture_url.startsWith('https://')
+              ? currentUser.picture_url
+              : null,
+          downloadCount: dlCount,
+          isPro: Boolean(
+            currentUser.is_pro ||
+              currentUser.plan === 'pro' ||
+              currentUser.plan === 'premium'
+          ),
+        });
       }
       if (!cancelled) {
         setIsRestoringSession(false);
       }
     })();
-
-    const sub = ExpoLinking.addEventListener('url', (event) => {
-      void handleDeepLinkUrl(event.url);
-    });
 
     const unsubConn = subscribeMobileConnectivity((offline) => {
       if (!cancelled) {
@@ -173,7 +125,6 @@ export default function App() {
 
     return () => {
       cancelled = true;
-      sub.remove();
       unsubConn();
       appStateSub.remove();
     };

@@ -33,3 +33,4 @@ frontend/mobile/android/
 
 # Local databases
 *.db
+migrations/versions/

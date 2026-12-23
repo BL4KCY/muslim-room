@@ -1,12 +1,15 @@
 import logging
 import re
 import secrets
+from base64 import urlsafe_b64encode
 from hashlib import sha256
 from typing import Annotated
+from urllib.parse import quote, urlencode
 
 from authlib.integrations.base_client.errors import MismatchingStateError, OAuthError
 from fastapi import Depends, HTTPException, Request, Response, status
 from fastapi.security import OAuth2PasswordRequestForm
+from pydantic import TypeAdapter, ValidationError
 from redis_fastapi import AsyncRedisDep
 
 from app.core.config import get_settings
@@ -18,6 +21,7 @@ from app.core.session_store import create_session, digest, revoke_user_sessions
 from app.dependences import SessionDep
 from app.modules.auth.schema import (
   ForgotPasswordRequest,
+  GoogleExchangeRequest,
   ResetPasswordRequest,
   Token,
 )
@@ -28,7 +32,7 @@ from app.modules.users.service import (
   get_user_by_email,
   get_user_by_username,
 )
-from app.modules.users.types import JoinMethod
+from app.modules.users.types import FullName, JoinMethod
 from app.utils.email_send import send_password_reset_email
 
 credentials_exception = HTTPException(
@@ -40,6 +44,11 @@ unverified_exception = HTTPException(
 
 logger = logging.getLogger("auth.oauth")
 app_settings = get_settings()
+
+# The only app link that may receive a login code.
+MOBILE_GOOGLE_REDIRECT = "quranroom://auth/google"
+GOOGLE_CODE_SECONDS = 60
+_full_name = TypeAdapter(FullName)
 
 
 def issue_access_token(user: User, sid: str) -> Token:
@@ -62,7 +71,7 @@ def username_from_email(email: str, session: SessionDep) -> str:
   """Build an unused username matching the Username pattern from an email."""
   base = re.sub(r"[^a-zA-Z0-9_]", "_", email.split("@", 1)[0])[:20]
   if not base or not base[0].isalpha():
-    base = f"u{base}"
+    base = f"u{base}"[:20]
   base = base.ljust(3, "_")
 
   candidate = base
@@ -111,9 +120,20 @@ async def get_token(
   return token
 
 
-async def continue_with_google(
-  request: Request, response: Response, session: SessionDep, redis: AsyncRedisDep
-) -> Token:
+def usable_full_name(*candidates: str) -> str:
+  """The first candidate our name rule accepts: Google allows any name."""
+  for candidate in candidates:
+    try:
+      return _full_name.validate_python(" ".join(candidate.split()))
+    except ValidationError:
+      continue
+  return "New User"
+
+
+async def google_sign_in(
+  request: Request, session: SessionDep, redis: AsyncRedisDep
+) -> User:
+  """Finish the Google login and return its user, created if new."""
   try:
     google_token = await oauth.google.authorize_access_token(request)
   except MismatchingStateError:
@@ -140,20 +160,21 @@ async def continue_with_google(
     )
 
   email = google_user["email"]
-  fullname = (
-    f"{google_user.get('given_name', '')} {google_user.get('family_name', '')}".strip()
+  google_name = (
+    f"{google_user.get('given_name') or ''} {google_user.get('family_name') or ''}"
   )
 
   # Returning Google user: sign in to the account with this verified email.
   # shortcut: email-only matching, upgrade to provider-identity linking later.
   userdb = get_user_by_email(email, session)
   if userdb is None:
+    username = username_from_email(email, session)
     created_user = await create_new_user(
       user_create=UserCreate(
-        username=username_from_email(email, session),
+        username=username,
         email=email,
         password=None,
-        fullname=fullname,
+        fullname=usable_full_name(google_name, username),
         picture_url=google_user.get("picture"),
       ),
       session=session,
@@ -163,11 +184,54 @@ async def continue_with_google(
     if not isinstance(created_user, User):
       raise RuntimeError("Google sign-in did not return a user record")
     userdb = created_user
+  request.state.user_id = userdb.id  # for the action log
+  return userdb
 
-  sid, refresh_token = await create_session(redis, userdb.id)
-  token = issue_access_token(userdb, sid)
-  set_auth_cookies(response, token.access_token, refresh_token)
-  return token
+
+def mobile_google_link(**params: str) -> str:
+  return f"{MOBILE_GOOGLE_REDIRECT}?{urlencode(params, quote_via=quote)}"
+
+
+def google_code_key(code: str) -> str:
+  return f"{app_settings.redis_prefix}google_login_code:{digest(code)}"
+
+
+async def create_google_code(redis: AsyncRedisDep, user: User, challenge: str) -> str:
+  """A short-lived code for the app link, useless without the app's secret.
+
+  The token itself never goes in the link: another app on the phone could register
+  the same link and read it.
+  """
+  code = secrets.token_urlsafe(32)
+  await redis.set(
+    google_code_key(code), f"{user.id}:{challenge}", ex=GOOGLE_CODE_SECONDS
+  )
+  return code
+
+
+async def exchange_google_code(
+  body: GoogleExchangeRequest,
+  request: Request,
+  session: SessionDep,
+  redis: AsyncRedisDep,
+) -> Token:
+  # getdel: a code works once, even if the secret is wrong.
+  stored = await redis.getdel(google_code_key(body.code))
+  if isinstance(stored, bytes):
+    stored = stored.decode()
+  user_id, _, challenge = (stored or "").partition(":")
+  hashed = sha256(body.code_verifier.encode()).digest()
+  sent_challenge = urlsafe_b64encode(hashed).decode().rstrip("=")
+  user = None
+  if stored and secrets.compare_digest(challenge, sent_challenge):
+    user = session.get(User, int(user_id))
+  if user is None:
+    raise HTTPException(
+      status.HTTP_400_BAD_REQUEST, detail="invalid or expired login code"
+    )
+  request.state.user_id = user.id
+  sid, _ = await create_session(redis, user.id)
+  return issue_access_token(user, sid)
 
 
 def password_reset_key(token: str) -> str:

@@ -30,7 +30,7 @@
     ],
     "extra": {
       "eas": {
-        "projectId": "ff9b1bcb-bea9-426b-82c3-ecfb87236682"
+        "projectId": "4ea87fd5-9697-4d2b-8d68-0cafb8a8a57d"
       }
     },
     "android": {
@@ -38,8 +38,14 @@
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundColor": "#061713"
-      }
+      },
+      "permissions": [
+        "android.permission.BLUETOOTH",
+        "android.permission.BLUETOOTH_ADMIN",
+        "android.permission.BLUETOOTH_CONNECT"
+      ]
     },
-    "icon": "./assets/icon.png"
+    "icon": "./assets/icon.png",
+    "owner": "bl4kcy"
   }
 }

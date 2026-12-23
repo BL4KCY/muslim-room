@@ -1,6 +1,7 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi.responses import RedirectResponse
 from redis_fastapi import AsyncRedisDep
 
 from app.core.action_log import log_action
@@ -11,6 +12,7 @@ from app.core.rate_limit import make_rate_limit
 from app.core.session_store import (
   InvalidSession,
   SessionReuseDetected,
+  create_session,
   revoke_session,
   revoke_user_sessions,
   rotate_refresh,
@@ -23,9 +25,13 @@ from app.modules.auth.schema import (
   Token,
 )
 from app.modules.auth.service import (
-  continue_with_google,
+  MOBILE_GOOGLE_REDIRECT,
+  create_google_code,
+  exchange_google_code,
   get_token,
+  google_sign_in,
   issue_access_token,
+  mobile_google_link,
   request_password_reset,
   reset_password,
 )
@@ -44,6 +50,8 @@ login_rate_limit = make_rate_limit(5, 60)
 register_rate_limit = make_rate_limit(5, 60)
 forgot_password_rate_limit = make_rate_limit(5, 60)
 google_rate_limit = make_rate_limit(20, 60)
+# Session key: set while a Google login started by the mobile app is running.
+MOBILE_CHALLENGE = "google_mobile_challenge"
 
 
 @router.post(
@@ -127,30 +135,52 @@ async def register(user_create: UserCreate, session: SessionDep, redis: AsyncRed
 
 
 @router.get("/google", dependencies=[Depends(google_rate_limit)])
-async def google_auth(request: Request, redirect_to: str | None = None):
-  # Always overwrite, so an abandoned app login cannot affect a later web one.
-  if redirect_to in app_settings.google_mobile_redirects:
-    request.session["google_mobile_redirect"] = redirect_to
-  else:
-    request.session.pop("google_mobile_redirect", None)
+async def google_auth(
+  request: Request,
+  redirect_to: str | None = None,
+  code_challenge: Annotated[
+    str | None, Query(pattern=r"^[A-Za-z0-9_-]{43}$", description="PKCE, S256")
+  ] = None,
+):
+  """Website: no parameters. Mobile app: both, and it gets a code in its link."""
+  # Also forgets a mobile login that was started here and never finished.
+  request.session.pop(MOBILE_CHALLENGE, None)
+  if redirect_to is not None or code_challenge is not None:
+    if redirect_to != MOBILE_GOOGLE_REDIRECT or code_challenge is None:
+      raise HTTPException(status_code=400, detail="invalid redirect_to")
+    request.session[MOBILE_CHALLENGE] = code_challenge
   redirect_uri = request.url_for("google_callback")
   return await oauth.google.authorize_redirect(request, redirect_uri)
 
 
 @router.get("/google/callback", include_in_schema=False)
-async def google_callback(
-  request: Request,
-  token: Annotated[Token, Depends(continue_with_google)],
-  response: Response,
-):
-  location = app_settings.google_post_login_redirect
-  mobile_redirect = request.session.pop("google_mobile_redirect", None)
-  if mobile_redirect:
-    # The app cannot read browser cookies, so it gets the token in the fragment.
-    location = f"{mobile_redirect}#access_token={token.access_token}"
-  response.status_code = 307
-  response.headers["Location"] = location
+async def google_callback(request: Request, session: SessionDep, redis: AsyncRedisDep):
+  challenge = request.session.pop(MOBILE_CHALLENGE, None)
+  try:
+    user = await google_sign_in(request, session, redis)
+  except HTTPException as exc:
+    if challenge is None:
+      raise
+    return RedirectResponse(mobile_google_link(oauth_error=exc.detail), 303)
+  if challenge is not None:
+    code = await create_google_code(redis, user, challenge)
+    return RedirectResponse(mobile_google_link(code=code), 303)
+
+  sid, refresh_token = await create_session(redis, user.id)
+  response = RedirectResponse(app_settings.google_post_login_redirect, 307)
+  token = issue_access_token(user, sid)
+  set_auth_cookies(response, token.access_token, refresh_token)
   return response
+
+
+@router.post(
+  "/google/exchange",
+  response_model=Token,
+  dependencies=[Depends(google_rate_limit)],
+  summary="Mobile app: swap a Google login code for a token",
+)
+async def google_exchange(token: Annotated[Token, Depends(exchange_google_code)]):
+  return token
 
 
 @router.post(
