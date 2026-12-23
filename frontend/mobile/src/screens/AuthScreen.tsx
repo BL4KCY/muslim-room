@@ -45,12 +45,14 @@ export interface MobileUser {
 
 interface AuthScreenProps {
   lang: MobileLanguage;
+  sessionExpired: boolean;
   onToggleLang: () => void;
   onLoginSuccess: (user: MobileUser) => void;
 }
 
 export const AuthScreen: React.FC<AuthScreenProps> = ({
   lang,
+  sessionExpired,
   onToggleLang,
   onLoginSuccess,
 }) => {
@@ -60,7 +62,9 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   const [username, setUsername] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [errorMessage, setErrorMessage] = useState<string | null>(
+    sessionExpired ? t.sessionExpired : null
+  );
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isGoogleSubmitting, setIsGoogleSubmitting] = useState(false);
   const [pendingVerification, setPendingVerification] = useState<{
@@ -102,11 +106,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
         return;
       }
     } else if (!trimmedUsername) {
-      setErrorMessage(
-        lang === 'ar'
-          ? 'يرجى إدخال اسم المستخدم.'
-          : 'Please enter your username.'
-      );
+      setErrorMessage(t.missingLoginIdentifierError);
       return;
     }
 
@@ -274,7 +274,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
       setForgotStep('confirmToken');
       setSuccessMessage(
         lang === 'ar'
-          ? `إذا كان البريد مسجلاً، فقد أرسلنا رمز/رابط الاستعادة إلى ${maskedEmail}.`
+          ? `إذا كان البريد مسجلاً، فقد أرسلنا رمز الاستعادة إلى ${maskedEmail}.`
           : `If an account exists for ${maskedEmail}, a reset token was sent.`
       );
     } catch (err) {
@@ -302,8 +302,8 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     if (!resetTokenOrLink.trim()) {
       setErrorMessage(
         lang === 'ar'
-          ? 'يرجى لصق رمز أو رابط الاستعادة من بريدك الإلكتروني.'
-          : 'Please paste the reset token or link from your email.'
+          ? 'يرجى لصق رمز الاستعادة من بريدك الإلكتروني.'
+          : 'Please paste the reset token from your email.'
       );
       return;
     }
@@ -478,8 +478,8 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 {forgotMaskedEmail ? (
                   <Text style={styles.forgotHintText}>
                     {lang === 'ar'
-                      ? `تحقق من بريدك (${forgotMaskedEmail}) والصق رمز أو رابط الاستعادة بالأسفل (صالح لمدة 15 دقيقة).`
-                      : `Check ${forgotMaskedEmail} and paste the reset token or link below (valid for 15 minutes).`}
+                      ? `تحقق من بريدك (${forgotMaskedEmail}) والصق رمز الاستعادة بالأسفل (صالح لمدة 15 دقيقة).`
+                      : `Check ${forgotMaskedEmail} and paste the reset token below (valid for 15 minutes).`}
                   </Text>
                 ) : null}
 
@@ -492,8 +492,8 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                     autoCorrect={false}
                     placeholder={
                       lang === 'ar'
-                        ? 'رمز أو رابط الاستعادة من البريد'
-                        : 'Reset token or reset link from email'
+                        ? 'رمز الاستعادة من البريد'
+                        : 'Reset token from email'
                     }
                     placeholderTextColor="#6B857B"
                   />
@@ -607,9 +607,10 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
               onChangeText={setUsername}
               autoCapitalize="none"
               autoCorrect={false}
-              placeholder={t.usernameLabel}
+              keyboardType={isSignup ? 'default' : 'email-address'}
+              placeholder={isSignup ? t.usernameLabel : t.loginIdentifierLabel}
               placeholderTextColor="#6B857B"
-              maxLength={20}
+              maxLength={isSignup ? 20 : 254}
             />
           </View>
 
@@ -688,6 +689,8 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
           <TouchableOpacity
             onPress={() => {
               setIsSignup(!isSignup);
+              // An email typed to sign in is not a username.
+              if (username.includes('@')) setUsername('');
               setErrorMessage(null);
               setSuccessMessage(null);
             }}

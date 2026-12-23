@@ -28,6 +28,7 @@ import {
   saveMobileUserPlan,
   subscribeMobileConnectivity,
   subscribeMobilePremiumChanges,
+  subscribeMobileSessionExpired,
   trackMobileAction,
 } from './src/services/api';
 
@@ -36,6 +37,7 @@ export default function App() {
   const [user, setUser] = useState<MobileUser | null>(null);
   const [lastKnownOfflineUser, setLastKnownOfflineUser] =
     useState<MobileUser | null>(null);
+  const [sessionExpired, setSessionExpired] = useState<boolean>(false);
   const [isRestoringSession, setIsRestoringSession] = useState<boolean>(true);
   const [isConnectionDown, setIsConnectionDown] = useState<boolean>(
     isMobileCurrentlyOffline()
@@ -114,6 +116,12 @@ export default function App() {
       }
     });
 
+    const unsubExpired = subscribeMobileSessionExpired(() => {
+      if (cancelled) return;
+      setSessionExpired(true);
+      setUser(null);
+    });
+
     // Probe connection immediately; the periodic probe lives in its own effect below
     void probeMobileConnection();
 
@@ -126,6 +134,7 @@ export default function App() {
     return () => {
       cancelled = true;
       unsubConn();
+      unsubExpired();
       appStateSub.remove();
     };
   }, []);
@@ -213,7 +222,11 @@ export default function App() {
         <AuthScreen
           lang={lang}
           onToggleLang={toggleLanguage}
-          onLoginSuccess={(loggedInUser) => setUser(loggedInUser)}
+          sessionExpired={sessionExpired}
+          onLoginSuccess={(loggedInUser) => {
+            setSessionExpired(false);
+            setUser(loggedInUser);
+          }}
         />
       ) : (
         <HomeScreen

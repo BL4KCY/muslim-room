@@ -126,7 +126,7 @@ async def create_new_user(
 
   try:
     await send_verification_email(
-      new_userdb.id, new_userdb.username, new_userdb.email, verification_code
+      new_userdb.username, new_userdb.email, verification_code
     )
   except Exception as e:
     await redis.delete(redis_key)
@@ -181,9 +181,7 @@ async def resend_verification_email(
     redis_key, verification_code_digest(verification_code), ex=ttl_seconds
   )
   try:
-    await send_verification_email(
-      userdb.id, userdb.username, userdb.email, verification_code
-    )
+    await send_verification_email(userdb.username, userdb.email, verification_code)
   except Exception:
     await redis.delete(redis_key)
     raise

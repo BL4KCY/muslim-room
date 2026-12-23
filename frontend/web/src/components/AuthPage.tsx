@@ -358,12 +358,6 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                 </button>
               </form>
 
-              <p className="text-[0.78rem] text-sage/80 text-center mt-3.5 font-tajawal">
-                {lang === 'ar'
-                  ? 'يمكنك أيضاً الضغط على رابط التفعيل في البريد الإلكتروني ثم تسجيل الدخول.'
-                  : 'You can also click the verification link in the email, then sign in.'}
-              </p>
-
               <div className="mt-3 text-center">
                 <button
                   type="button"

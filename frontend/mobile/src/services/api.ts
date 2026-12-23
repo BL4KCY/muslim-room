@@ -3,7 +3,7 @@
  *
  * Security Compliance:
  * - Never writes JWTs to unencrypted AsyncStorage.
- * - Persists encrypted access token in OS Keychain / Keystore via expo-secure-store and caches it in memory.
+ * - Persists encrypted access and refresh tokens in OS Keychain / Keystore via expo-secure-store and caches them in memory.
  * - Automatically attaches Roadmap Step 0 headers:
  *   X-Platform, X-Device, X-App-Version, X-Request-Id
  * - Masks PII before displaying user emails.
@@ -36,10 +36,14 @@ if (Platform.OS !== 'web') {
 }
 
 const SECURE_STORE_TOKEN_KEY = 'quran_room_access_token';
+const SECURE_STORE_REFRESH_TOKEN_KEY = 'quran_room_refresh_token';
 const SECURE_STORE_CACHED_USER_KEY = 'quran_room_cached_user';
 const SECURE_STORE_LAST_USER_KEY = 'quran_room_last_offline_user';
 
 let mobileAccessToken: string | null = null;
+let mobileRefreshToken: string | null = null;
+// The token that `mobileAccessToken` renewed, for requests that were already sent.
+let replacedAccessToken: string | null = null;
 // Who the queued action logs belong to.
 let mobileActionUserId: number | null = null;
 
@@ -81,15 +85,30 @@ export function setMobileAuthToken(token: string | null): void {
   mobileAccessToken = token;
 }
 
-export async function persistMobileAuthToken(token: string | null): Promise<void> {
-  mobileAccessToken = token;
+interface MobileTokens {
+  access_token: string;
+  refresh_token: string;
+}
+
+function isMobileTokens(data: unknown): data is MobileTokens {
+  const tokens = data as Partial<MobileTokens> | null;
+  return (
+    typeof tokens?.access_token === 'string' &&
+    typeof tokens.refresh_token === 'string'
+  );
+}
+
+async function persistMobileTokens(tokens: MobileTokens): Promise<void> {
+  mobileAccessToken = tokens.access_token;
+  mobileRefreshToken = tokens.refresh_token;
   if (Platform.OS === 'web') return;
   try {
-    if (token) {
-      await SecureStore.setItemAsync(SECURE_STORE_TOKEN_KEY, token);
-    } else {
-      await SecureStore.deleteItemAsync(SECURE_STORE_TOKEN_KEY);
-    }
+    // The refresh token first: the old one no longer works.
+    await SecureStore.setItemAsync(
+      SECURE_STORE_REFRESH_TOKEN_KEY,
+      tokens.refresh_token
+    );
+    await SecureStore.setItemAsync(SECURE_STORE_TOKEN_KEY, tokens.access_token);
   } catch {
     // Keep in-memory state if hardware keystore is unavailable
   }
@@ -222,9 +241,14 @@ async function readMobileCachedUser(): Promise<MobileCurrentUser | null> {
 
 export function clearMobileSession(): void {
   mobileAccessToken = null;
+  mobileRefreshToken = null;
+  replacedAccessToken = null;
   mobileActionUserId = null;
   if (Platform.OS !== 'web') {
     void SecureStore.deleteItemAsync(SECURE_STORE_TOKEN_KEY).catch(() => {
+      // Ignore deletion failure when key does not exist
+    });
+    void SecureStore.deleteItemAsync(SECURE_STORE_REFRESH_TOKEN_KEY).catch(() => {
       // Ignore deletion failure when key does not exist
     });
     void SecureStore.deleteItemAsync(SECURE_STORE_CACHED_USER_KEY).catch(() => {
@@ -239,6 +263,7 @@ export function clearMobileSession(): void {
  */
 export async function logoutMobile(): Promise<void> {
   const token = mobileAccessToken;
+  const refreshToken = mobileRefreshToken;
   if (!token) {
     clearMobileSession();
     return;
@@ -248,11 +273,20 @@ export async function logoutMobile(): Promise<void> {
   const pendingActions = flushMobileActions(headers);
   clearMobileSession();
   await pendingActions;
-  try {
-    await mobileFetch(`${getMobileApiBaseUrl()}/auth/logout`, {
+  const endSession = (authorization: string) =>
+    mobileFetch(`${getMobileApiBaseUrl()}/auth/logout`, {
       method: 'POST',
-      headers,
+      headers: { ...headers, Authorization: authorization },
     });
+  try {
+    const res = await endSession(`Bearer ${token}`);
+    if (res.status === 401 && refreshToken) {
+      // The access token had expired, but the session itself is still open.
+      const renewed = await requestNewTokens(refreshToken);
+      if (typeof renewed === 'object') {
+        await endSession(`Bearer ${renewed.access_token}`);
+      }
+    }
   } catch {
     // Already signed out on this device
   }
@@ -359,7 +393,7 @@ export async function loginMobile(
   formBody.append('username', username);
   formBody.append('password', password);
 
-  const tokenRes = await mobileFetch(`${apiBaseUrl}/auth/token`, {
+  const tokenRes = await mobileFetch(`${apiBaseUrl}/auth/mobile/token`, {
     method: 'POST',
     headers: {
       ...buildMobileHeaders(platform),
@@ -368,7 +402,7 @@ export async function loginMobile(
     body: formBody.toString(),
   });
   const tokenData = await tokenRes.json().catch(() => null);
-  if (!tokenRes.ok || typeof tokenData?.access_token !== 'string') {
+  if (!tokenRes.ok || !isMobileTokens(tokenData)) {
     throw new Error(
       extractMobileApiError(tokenData, `Login failed (HTTP ${tokenRes.status})`)
     );
@@ -391,24 +425,19 @@ export async function loginMobile(
     );
   }
 
-  await persistMobileAuthToken(tokenData.access_token);
+  await persistMobileTokens(tokenData);
   await persistMobileCachedUser(currentUser as MobileCurrentUser);
   return currentUser as MobileCurrentUser;
 }
 
 /**
- * Validates an access token against GET /users/me and persists it in expo-secure-store.
+ * Validates new tokens against GET /users/me and persists them in expo-secure-store.
  */
-async function loginWithTokenMobile(
-  accessToken: string
+async function loginWithTokensMobile(
+  tokens: MobileTokens
 ): Promise<MobileCurrentUser> {
-  const cleanToken = accessToken.trim();
-  if (!cleanToken) {
-    throw new Error('Missing authentication token.');
-  }
-
   const platform = Platform.OS === 'ios' ? 'ios' : 'android';
-  setMobileAuthToken(cleanToken);
+  setMobileAuthToken(tokens.access_token);
 
   const meRes = await mobileFetch(`${getMobileApiBaseUrl()}/users/me`, {
     method: 'GET',
@@ -425,7 +454,7 @@ async function loginWithTokenMobile(
     );
   }
 
-  await persistMobileAuthToken(cleanToken);
+  await persistMobileTokens(tokens);
   await persistMobileCachedUser(currentUser as MobileCurrentUser);
   return currentUser as MobileCurrentUser;
 }
@@ -478,12 +507,12 @@ export async function signInWithGoogleMobile(): Promise<MobileCurrentUser | null
     body: JSON.stringify({ code: params.code, code_verifier: verifier }),
   });
   const data = await res.json().catch(() => null);
-  if (!res.ok || typeof data?.access_token !== 'string') {
+  if (!res.ok || !isMobileTokens(data)) {
     throw new Error(
       extractMobileApiError(data, `Google sign-in failed (HTTP ${res.status})`)
     );
   }
-  return loginWithTokenMobile(data.access_token);
+  return loginWithTokensMobile(data);
 }
 
 /**
@@ -500,15 +529,18 @@ export async function restoreMobileSession(): Promise<MobileCurrentUser | null> 
     }
 
     setMobileAuthToken(storedToken);
+    mobileRefreshToken = await SecureStore.getItemAsync(
+      SECURE_STORE_REFRESH_TOKEN_KEY
+    );
     const platform = Platform.OS === 'ios' ? 'ios' : 'android';
       const meRes = await mobileFetch(`${getMobileApiBaseUrl()}/users/me`, {
         method: 'GET',
         headers: buildMobileHeaders(platform),
       });
 
-      if (meRes.status === 401 || meRes.status === 403) {
-      await persistMobileAuthToken(null);
-      await persistMobileCachedUser(null);
+    // A 401 that kept the token means it could not be renewed yet, not a sign-out.
+    if (meRes.status === 403 || !mobileAccessToken) {
+      clearMobileSession();
       return null;
     }
 
@@ -652,9 +684,6 @@ async function mobilePlaylistRequest<T>(
 
   const data = await res.json().catch(() => null);
   if (!res.ok) {
-    if (res.status === 401) {
-      clearMobileSession();
-    }
     throw new MobileApiError(
       res.status,
       extractMobileApiError(data, `Request failed (HTTP ${res.status})`)
@@ -836,6 +865,7 @@ function formatPlaylistRoom(playlistId: number): string {
 
 export class PlaylistRealtimeClient {
   private ws: WebSocket | null = null;
+  private sentToken = '';
   private isAuthenticated = false;
   private disposed = false;
   private activePlaylistId: number | null = null;
@@ -873,6 +903,7 @@ export class PlaylistRealtimeClient {
         this.dispose();
         return;
       }
+      this.sentToken = currentToken;
       this.sendRaw({
         type: 'auth',
         token: currentToken,
@@ -934,6 +965,11 @@ export class PlaylistRealtimeClient {
 
   private handleMessage(msg: Record<string, unknown>): void {
     const type = msg.type;
+    if (type === 'error' && msg.detail === 'invalid or expired token') {
+      // Renewed before the next reconnect.
+      void recoverMobileSession(this.sentToken);
+      return;
+    }
 
     if (type === 'authenticated') {
       this.isAuthenticated = true;
@@ -2124,6 +2160,7 @@ export interface VoteRoomRealtimeCallbacks {
 
 export class VoteRoomRealtimeClient {
   private ws: WebSocket | null = null;
+  private sentToken = '';
   private isAuthenticated = false;
   private disposed = false;
   private activeEventId: number | null = null;
@@ -2158,6 +2195,7 @@ export class VoteRoomRealtimeClient {
         this.dispose();
         return;
       }
+      this.sentToken = token;
       this.sendRaw({ type: 'auth', token, client: getMobileClientInfo() });
     };
 
@@ -2226,6 +2264,11 @@ export class VoteRoomRealtimeClient {
 
   private handleMessage(msg: Record<string, unknown>): void {
     const type = msg.type;
+    if (type === 'error' && msg.detail === 'invalid or expired token') {
+      // Renewed before the next reconnect.
+      void recoverMobileSession(this.sentToken);
+      return;
+    }
     if (type === 'authenticated') {
       this.isAuthenticated = true;
       this.reconnectAttempt = 0;
@@ -2383,16 +2426,112 @@ export function isMobileNetworkOfflineError(err: unknown): boolean {
   return OFFLINE_ERROR_PATTERNS.some((pat) => msg.includes(pat));
 }
 
+// ============================================================================
+// Session Renewal (access tokens last 30 minutes, refresh tokens 7 days)
+// ============================================================================
+
+type RenewalResult = MobileTokens | 'rejected' | 'unavailable';
+
+const sessionExpiredListeners = new Set<() => void>();
+const renewalsRunning = new Map<string, Promise<RenewalResult>>();
+
+/** Called when the backend ended the session and the user must sign in again. */
+export function subscribeMobileSessionExpired(listener: () => void): () => void {
+  sessionExpiredListeners.add(listener);
+  return () => {
+    sessionExpiredListeners.delete(listener);
+  };
+}
+
+/** Shared per token: it works once, and sending it twice ends the session. */
+function requestNewTokens(refreshToken: string): Promise<RenewalResult> {
+  let renewal = renewalsRunning.get(refreshToken);
+  if (!renewal) {
+    renewal = sendRefreshToken(refreshToken).finally(() => {
+      renewalsRunning.delete(refreshToken);
+    });
+    renewalsRunning.set(refreshToken, renewal);
+  }
+  return renewal;
+}
+
+async function sendRefreshToken(refreshToken: string): Promise<RenewalResult> {
+  try {
+    const headers = buildMobileHeaders();
+    delete headers['Authorization'];
+    // Never aborted: the backend may already have replaced the refresh token.
+    const res = await fetch(`${getMobileApiBaseUrl()}/auth/mobile/refresh`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ refresh_token: refreshToken }),
+    });
+    if (res.status === 401) return 'rejected';
+    const data = await res.json();
+    return res.ok && isMobileTokens(data) ? data : 'unavailable';
+  } catch {
+    return 'unavailable';
+  }
+}
+
+/**
+ * Handles a session the backend refused. Returns the access token to retry with,
+ * or null. Signs the user out only if the backend also refuses to renew it.
+ */
+async function recoverMobileSession(sentToken: string): Promise<string | null> {
+  // Another request already renewed it.
+  if (sentToken === replacedAccessToken) return mobileAccessToken;
+  // An answer for a session we already left: signed out, or signed in again.
+  if (sentToken !== mobileAccessToken) return null;
+
+  const result = mobileRefreshToken
+    ? await requestNewTokens(mobileRefreshToken)
+    : 'rejected';
+
+  // The answer may arrive after another request used it, or after signing out.
+  if (sentToken === replacedAccessToken) return mobileAccessToken;
+  if (sentToken !== mobileAccessToken || result === 'unavailable') return null;
+  if (result === 'rejected') {
+    clearMobileSession();
+    sessionExpiredListeners.forEach((listener) => listener());
+    return null;
+  }
+  replacedAccessToken = sentToken;
+  await persistMobileTokens(result);
+  return result.access_token;
+}
+
+/** The token of a request whose session was refused (not a wrong password). */
+function refusedSessionToken(
+  res: Response,
+  headers: RequestInit['headers']
+): string | null {
+  if (res.status !== 401 || !res.headers.get('WWW-Authenticate')) return null;
+  const sent = (headers as Record<string, string> | undefined)?.Authorization;
+  return sent?.startsWith('Bearer ') ? sent.slice('Bearer '.length) : null;
+}
+
 /**
  * Backend-aware fetch wrapper: treats DNS/host/tunnel resolution errors
  * (such as `UnknownHostException` on dead `.trycloudflare.com` URLs),
  * connection refusals, network drops, and Cloudflare tunnel 530/502/504 responses
  * as Offline Mode so the entire app switches immediately to OfflineScreen.
+ * An expired session is renewed, and the request sent again once.
  */
 export async function mobileFetch(
   url: string,
   init?: RequestInit
 ): Promise<Response> {
+  const res = await reachableFetch(url, init);
+  const refused = refusedSessionToken(res, init?.headers);
+  const newToken = refused && (await recoverMobileSession(refused));
+  if (!newToken) return res;
+  return reachableFetch(url, {
+    ...init,
+    headers: { ...init?.headers, Authorization: `Bearer ${newToken}` },
+  });
+}
+
+async function reachableFetch(url: string, init?: RequestInit): Promise<Response> {
   await mobileDeviceIdReady;
   if (init?.headers && 'X-Device' in init.headers) {
     // The headers may have been built before the saved ID was loaded.
@@ -2438,10 +2577,10 @@ export async function probeMobileConnection(): Promise<boolean> {
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), 3500);
   try {
-    const platform = Platform.OS === 'ios' ? 'ios' : 'android';
+    const headers = buildMobileHeaders();
     const apiRes = await fetch(`${getMobileApiBaseUrl()}/users/me`, {
       method: 'GET',
-      headers: buildMobileHeaders(platform),
+      headers,
       signal: controller.signal,
     });
     if (
@@ -2455,6 +2594,9 @@ export async function probeMobileConnection(): Promise<boolean> {
     }
     if (apiRes.status >= 200) {
       reportMobileConnectionState(true);
+      // Also notices an expired session while the user is idle.
+      const refused = refusedSessionToken(apiRes, headers);
+      if (refused) void recoverMobileSession(refused);
       return true;
     }
   } catch {

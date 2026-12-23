@@ -18,7 +18,7 @@ def register(client, email="alice@example.com", username="alice"):
 def test_resend_verification_sends_only_one_active_code(client, monkeypatch):
   codes = []
 
-  async def fake_send(user_id, username, email, code):
+  async def fake_send(username, email, code):
     codes.append(code)
 
   monkeypatch.setattr("app.modules.users.service.send_verification_email", fake_send)

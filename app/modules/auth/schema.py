@@ -13,6 +13,16 @@ class Token(BaseModel):
   token_type: str
 
 
+class MobileToken(Token):
+  """The website gets its refresh token in an HttpOnly cookie instead."""
+
+  refresh_token: str
+
+
+class RefreshRequest(BaseModel):
+  refresh_token: str = Field(min_length=1, max_length=128)
+
+
 class TokenData(BaseModel):
   username: str | None = None
   scopes: list[str] = []
