@@ -34,7 +34,6 @@ import {
   OfflineDownloadLimitError,
   buildMobileOfflineDownloadKey,
   clearMobileSearchHistory,
-  clearMobileSession,
   downloadMobileSurahOffline,
   getSavedMobileAvatarUri,
   isMobileUserPremium,
@@ -53,6 +52,7 @@ import {
   saveMobileUserPlan,
   subscribeMobileDownloadCountChanges,
   subscribeMobilePremiumChanges,
+  trackMobileAction,
 } from '../services/api';
 import { PremiumActivationModal } from '../components/PremiumActivationModal';
 import {
@@ -516,8 +516,10 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
       try {
         if (homePlayerStatus.playing) {
           homePlayer.pause();
+          trackMobileAction('playback.pause');
         } else {
           homePlayer.play();
+          trackMobileAction('playback.resume');
         }
       } catch {
         // Ignore player error
@@ -562,8 +564,10 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     try {
       if (homePlayerStatus.playing) {
         homePlayer.pause();
+        trackMobileAction('playback.pause');
       } else {
         homePlayer.play();
+        trackMobileAction('playback.resume');
       }
     } catch {
       // Ignore transient player error
@@ -613,8 +617,10 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
       try {
         if (homePlayerStatus.playing) {
           homePlayer.pause();
+          trackMobileAction('playback.pause');
         } else {
           homePlayer.play();
+          trackMobileAction('playback.resume');
         }
       } catch {
         // Ignore player error
@@ -1630,7 +1636,6 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                       style={[styles.menuItem, isRtl && styles.menuItemRtl]}
                       onPress={() => {
                         setIsMenuOpen(false);
-                        clearMobileSession();
                         onLogout();
                       }}
                       activeOpacity={0.75}
@@ -1917,7 +1922,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                           ]}
                           numberOfLines={1}
                         >
-                          {ev.name}
+                          {ev.title}
                         </Text>
                         <Text style={styles.studyCardSubtitle} numberOfLines={1}>
                           {subtitle}

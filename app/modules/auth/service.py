@@ -12,8 +12,9 @@ from redis_fastapi import AsyncRedisDep
 from app.core.config import get_settings
 from app.core.cookie_auth import set_auth_cookies
 from app.core.oauth import oauth
+from app.core.rate_limit import limit_password_attempts
 from app.core.security import create_access_token, hash_password, verify_password
-from app.core.session_store import create_session, revoke_user_sessions
+from app.core.session_store import create_session, digest, revoke_user_sessions
 from app.dependences import SessionDep
 from app.modules.auth.schema import (
   ForgotPasswordRequest,
@@ -75,16 +76,23 @@ def username_from_email(email: str, session: SessionDep) -> str:
 
 async def get_token(
   user_form: Annotated[OAuth2PasswordRequestForm, Depends()],
+  request: Request,
   response: Response,
   session: SessionDep,
   redis: AsyncRedisDep,
 ) -> Token:
   # Accept either an email address or a username as the identifier.
   identifier = user_form.username
+  # Unknown accounts are limited too, so the limit does not reveal who exists.
+  attempts_key = f"ratelimit:login:{digest(identifier)}"
+  await limit_password_attempts(redis, attempts_key)
   if "@" in identifier:
     userdb = get_user_by_email(identifier, session)
   else:
     userdb = get_user_by_username(identifier, session)
+
+  if userdb is not None:
+    request.state.user_id = userdb.id  # failed logins are logged with the account
 
   if userdb is None or not userdb.hashed_password:
     # Keep timing similar for unknown and passwordless accounts.
@@ -92,6 +100,7 @@ async def get_token(
     raise credentials_exception
   if not verify_password(user_form.password, userdb.hashed_password):
     raise credentials_exception
+  await redis.delete(attempts_key)
   if not userdb.is_verified:
     # Correct credentials, but the account still needs email verification.
     raise unverified_exception

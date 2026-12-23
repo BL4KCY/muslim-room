@@ -255,6 +255,9 @@ export interface WebCurrentUser {
   picture_url?: string | null;
   plan?: 'free' | 'pro' | 'premium' | string;
   is_pro?: boolean;
+  pro_started_at?: string | null;
+  pro_ends_at?: string | null;
+  city?: WebCity | null;
   download_count?: number;
 }
 
@@ -803,6 +806,11 @@ export class WebPlaylistRealtimeClient {
 
   private handleMessage(msg: Record<string, unknown>): void {
     const type = msg.type;
+    if (type === 'error' && msg.detail === 'token expired') {
+      // The server closes the socket next; the reconnect then uses the new token.
+      void restoreWebSession();
+      return;
+    }
     if (type === 'authenticated') {
       this.isAuthenticated = true;
       this.reconnectAttempt = 0;
@@ -916,10 +924,30 @@ export interface ApiWebVoteSuggestion extends ApiWebTrackRef {
   voted: boolean;
 }
 
+/** Mirrors the backend's `City` enum; `Global` means no restriction. */
+export const WEB_CITIES = [
+  'Global',
+  'Casablanca',
+  'Rabat',
+  'Marrakech',
+  'Sidi_Slimane',
+  'BenGuerir',
+  'Guercif',
+  'Taoujdate',
+  'Sidi_Bibi',
+  'Khmissate',
+  'Berlin',
+] as const;
+
+export type WebCity = (typeof WEB_CITIES)[number];
+
 export interface ApiWebVoteEventSummary {
   id: number;
   owner_id: number;
-  name: string;
+  title: string;
+  city: WebCity;
+  starts_at: string | null;
+  ends_at: string | null;
   visibility: WebVoteVisibility;
   vote_license: WebVoteLicense;
   version: number;
@@ -953,7 +981,10 @@ export function getWebVoteEvent(eventId: number): Promise<ApiWebVoteEventDetail>
 }
 
 export function createWebVoteEvent(payload: {
-  name: string;
+  title: string;
+  city: WebCity;
+  starts_at: string | null;
+  ends_at: string | null;
   visibility: WebVoteVisibility;
   vote_license: WebVoteLicense;
 }): Promise<ApiWebVoteEventDetail> {
@@ -963,7 +994,10 @@ export function createWebVoteEvent(payload: {
 export function updateWebVoteEvent(
   eventId: number,
   payload: {
-    name?: string;
+    title?: string;
+    city?: WebCity;
+    starts_at?: string | null;
+    ends_at?: string | null;
     visibility?: WebVoteVisibility;
     vote_license?: WebVoteLicense;
   }
@@ -1238,6 +1272,11 @@ export class WebVoteRoomRealtimeClient {
 
   private handleMessage(msg: Record<string, unknown>): void {
     const type = msg.type;
+    if (type === 'error' && msg.detail === 'token expired') {
+      // The server closes the socket next; the reconnect then uses the new token.
+      void restoreWebSession();
+      return;
+    }
     if (type === 'authenticated') {
       this.isAuthenticated = true;
       this.reconnectAttempt = 0;
@@ -1531,8 +1570,7 @@ export function saveWebPreferredReciterId(
 }
 
 // ============================================================================
-// Web Structured Mock Premium Activation & 3-Download Limit (`POST /users/me/downloads`)
-// Mirrors the Mobile App Premium & Download Quota Architecture
+// Web Premium Subscription & 3-Download Limit (`POST /users/me/downloads`)
 // ============================================================================
 
 export const FREE_WEB_DOWNLOAD_LIMIT = 3;
@@ -1554,16 +1592,7 @@ export interface WebPremiumPlanOption {
   durationDays: number | null;
 }
 
-export interface WebPremiumSubscription {
-  status: 'free' | 'active';
-  planId: WebPremiumPlanTierId | null;
-  activatedAt: number | null;
-  renewsAt: number | null;
-  referenceCode: string | null;
-  source: 'free' | 'mock_activation' | 'backend';
-}
-
-export const WEB_MOCK_PREMIUM_PLANS: readonly WebPremiumPlanOption[] = [
+export const WEB_PREMIUM_PLANS: readonly WebPremiumPlanOption[] = [
   {
     id: 'monthly',
     titleEn: 'Monthly Premium',
@@ -1608,201 +1637,104 @@ export const WEB_MOCK_PREMIUM_PLANS: readonly WebPremiumPlanOption[] = [
   },
 ] as const;
 
-export const WEB_FREE_SUBSCRIPTION: WebPremiumSubscription = {
-  status: 'free',
-  planId: null,
-  activatedAt: null,
-  renewsAt: null,
-  referenceCode: null,
-  source: 'free',
-};
+const DAY_MS = 24 * 60 * 60 * 1000;
 
-function isValidWebPlanTierId(val: unknown): val is WebPremiumPlanTierId {
-  return val === 'monthly' || val === 'yearly' || val === 'lifetime';
+export interface WebSubscription {
+  isPro: boolean;
+  startedAt: number | null;
+  /** `null` while pro means lifetime. */
+  endsAt: number | null;
+}
+
+/** The backend can return dates without a timezone; they are UTC. */
+export function parseApiDate(value: string | null | undefined): number | null {
+  if (!value) return null;
+  const hasZone = /(Z|[+-]\d{2}:?\d{2})$/.test(value);
+  const ms = Date.parse(hasZone ? value : `${value}Z`);
+  return Number.isFinite(ms) ? ms : null;
+}
+
+export function toWebSubscription(apiUser: WebCurrentUser): WebSubscription {
+  const isPro = Boolean(apiUser.is_pro);
+  return {
+    isPro,
+    startedAt: isPro ? parseApiDate(apiUser.pro_started_at) : null,
+    endsAt: isPro ? parseApiDate(apiUser.pro_ends_at) : null,
+  };
+}
+
+/**
+ * The backend does not store the plan name, so it is read from the dates.
+ * Returns `null` for a length that matches no plan (e.g. stacked renewals).
+ */
+export function getWebPlanId(sub: WebSubscription): WebPremiumPlanTierId | null {
+  if (!sub.isPro) return null;
+  if (sub.endsAt === null) return 'lifetime';
+  if (sub.startedAt === null) return null;
+  const days = Math.round((sub.endsAt - sub.startedAt) / DAY_MS);
+  return WEB_PREMIUM_PLANS.find((p) => p.durationDays === days)?.id ?? null;
+}
+
+async function requestWebUser(
+  path: string,
+  method: 'GET' | 'POST' | 'PATCH' | 'DELETE',
+  body?: unknown
+): Promise<WebCurrentUser> {
+  const send = () =>
+    fetch(`${getApiBaseUrl()}${path}`, {
+      method,
+      credentials: 'include',
+      headers: buildRoadmapHeaders(),
+      body: body === undefined ? undefined : JSON.stringify(body),
+      cache: 'no-store',
+    });
+  let res = await send();
+  // The access token is short-lived: renew the session once and retry.
+  if (res.status === 401 && (await restoreWebSession())) {
+    res = await send();
+  }
+  const data = await res.json().catch(() => null);
+  if (!res.ok || !data) {
+    throw new WebApiError(
+      res.status,
+      extractApiError(data, `Request failed (HTTP ${res.status})`)
+    );
+  }
+  return data as WebCurrentUser;
+}
+
+export function fetchWebCurrentUser(): Promise<WebCurrentUser> {
+  return requestWebUser('/users/me', 'GET');
+}
+
+export function updateWebCity(city: WebCity): Promise<WebCurrentUser> {
+  return requestWebUser('/users/me', 'PATCH', { city });
+}
+
+export function cancelWebPlan(): Promise<WebCurrentUser> {
+  return requestWebUser('/users/me/pro', 'DELETE');
+}
+
+/**
+ * Switches to `planId`. An active plan is cancelled first, because `POST` alone
+ * adds the new time on top of the old one (and refuses to leave lifetime).
+ */
+export async function changeWebPlan(
+  planId: WebPremiumPlanTierId,
+  isPro: boolean
+): Promise<WebCurrentUser> {
+  if (isPro) await cancelWebPlan();
+  return requestWebUser('/users/me/pro', 'POST', { plan: planId });
 }
 
 export function getWebPremiumPlanById(
   planId: WebPremiumPlanTierId | null | undefined
 ): WebPremiumPlanOption | null {
-  if (!planId) return null;
-  return WEB_MOCK_PREMIUM_PLANS.find((p) => p.id === planId) || null;
-}
-
-function getWebPremiumSubKey(userId: string): string {
-  return `qr_web_premium_sub_${sanitizeWebUserId(userId)}`;
+  return WEB_PREMIUM_PLANS.find((p) => p.id === planId) ?? null;
 }
 
 function getWebDownloadCountKey(userId: string): string {
   return `qr_web_dl_count_${sanitizeWebUserId(userId)}`;
-}
-
-function generateWebMockReference(planId: WebPremiumPlanTierId): string {
-  const prefix =
-    planId === 'lifetime' ? 'LFT' : planId === 'yearly' ? 'YRL' : 'MTH';
-  const suffix = Math.random().toString(36).slice(2, 8).toUpperCase();
-  return `QR-${prefix}-${suffix}`;
-}
-
-export function readWebJwtPlanClaim(
-  rawToken: string | null = inMemoryAccessToken
-): 'premium' | 'free' | null {
-  if (!rawToken || typeof window === 'undefined') return null;
-  try {
-    const parts = rawToken.split('.');
-    if (parts.length !== 3) return null;
-    const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
-    const padLen = (4 - (base64.length % 4)) % 4;
-    const jsonStr = window.atob(base64 + '='.repeat(padLen));
-    const payload = JSON.parse(jsonStr) as { plan?: unknown } | null;
-    if (payload?.plan === 'premium') return 'premium';
-    if (payload?.plan === 'free') return 'free';
-  } catch {
-    // Ignore malformed payload
-  }
-  return null;
-}
-
-type WebPremiumListener = (
-  userId: string,
-  subscription: WebPremiumSubscription
-) => void;
-const webPremiumListeners = new Set<WebPremiumListener>();
-
-export function subscribeWebPremiumChanges(
-  listener: WebPremiumListener
-): () => void {
-  webPremiumListeners.add(listener);
-  return () => {
-    webPremiumListeners.delete(listener);
-  };
-}
-
-function notifyWebPremiumListeners(
-  userId: string,
-  subscription: WebPremiumSubscription
-): void {
-  for (const listener of webPremiumListeners) {
-    try {
-      listener(userId, subscription);
-    } catch {
-      // Ignore subscriber error
-    }
-  }
-}
-
-export function loadWebPremiumSubscription(
-  userId: string,
-  backendIsPro?: boolean
-): WebPremiumSubscription {
-  if (backendIsPro || readWebJwtPlanClaim() === 'premium') {
-    return {
-      status: 'active',
-      planId: 'yearly',
-      activatedAt: null,
-      renewsAt: null,
-      referenceCode: 'QR-BACKEND-PRO',
-      source: 'backend',
-    };
-  }
-  if (typeof window === 'undefined') return WEB_FREE_SUBSCRIPTION;
-
-  try {
-    const raw = window.localStorage.getItem(getWebPremiumSubKey(userId));
-    if (!raw) return WEB_FREE_SUBSCRIPTION;
-    const parsed = JSON.parse(raw) as Partial<WebPremiumSubscription> | null;
-    if (
-      parsed &&
-      parsed.status === 'active' &&
-      isValidWebPlanTierId(parsed.planId)
-    ) {
-      const renewsAt =
-        typeof parsed.renewsAt === 'number' && Number.isFinite(parsed.renewsAt)
-          ? parsed.renewsAt
-          : null;
-      if (renewsAt !== null && renewsAt <= Date.now()) {
-        window.localStorage.removeItem(getWebPremiumSubKey(userId));
-        return WEB_FREE_SUBSCRIPTION;
-      }
-      return {
-        status: 'active',
-        planId: parsed.planId,
-        activatedAt:
-          typeof parsed.activatedAt === 'number' &&
-          Number.isFinite(parsed.activatedAt)
-            ? parsed.activatedAt
-            : Date.now(),
-        renewsAt,
-        referenceCode:
-          typeof parsed.referenceCode === 'string' && parsed.referenceCode
-            ? parsed.referenceCode
-            : generateWebMockReference(parsed.planId),
-        source: 'mock_activation',
-      };
-    }
-  } catch {
-    // Fail closed to free plan
-  }
-  return WEB_FREE_SUBSCRIPTION;
-}
-
-export function isWebUserPremium(
-  userId: string,
-  backendIsPro?: boolean
-): boolean {
-  return loadWebPremiumSubscription(userId, backendIsPro).status === 'active';
-}
-
-export function activateWebPremiumMock(
-  userId: string,
-  planId: WebPremiumPlanTierId
-): WebPremiumSubscription {
-  const safePlanId: WebPremiumPlanTierId = isValidWebPlanTierId(planId)
-    ? planId
-    : 'yearly';
-  const plan = getWebPremiumPlanById(safePlanId) || WEB_MOCK_PREMIUM_PLANS[1];
-  const now = Date.now();
-  const renewsAt =
-    plan.durationDays !== null
-      ? now + plan.durationDays * 24 * 60 * 60 * 1000
-      : null;
-
-  const nextSub: WebPremiumSubscription = {
-    status: 'active',
-    planId: safePlanId,
-    activatedAt: now,
-    renewsAt,
-    referenceCode: generateWebMockReference(safePlanId),
-    source: 'mock_activation',
-  };
-
-  if (typeof window !== 'undefined') {
-    try {
-      window.localStorage.setItem(
-        getWebPremiumSubKey(userId),
-        JSON.stringify(nextSub)
-      );
-    } catch {
-      // Ignore storage error
-    }
-  }
-  notifyWebPremiumListeners(userId, nextSub);
-  return nextSub;
-}
-
-export function cancelWebPremiumMock(userId: string): WebPremiumSubscription {
-  const freeSub: WebPremiumSubscription = { ...WEB_FREE_SUBSCRIPTION };
-  if (typeof window !== 'undefined') {
-    try {
-      window.localStorage.setItem(
-        getWebPremiumSubKey(userId),
-        JSON.stringify(freeSub)
-      );
-    } catch {
-      // Ignore storage error
-    }
-  }
-  notifyWebPremiumListeners(userId, freeSub);
-  return freeSub;
 }
 
 export function loadWebDownloadCount(
@@ -1849,12 +1781,12 @@ export function saveWebDownloadCount(userId: string, count: number): number {
  */
 export async function consumeWebDownloadSlot(
   userId: string,
-  backendIsPro?: boolean
+  isPro?: boolean
 ): Promise<
   | { allowed: true; downloadCount: number; remaining: number | null }
   | { allowed: false; downloadCount: number }
 > {
-  const verifiedPremium = isWebUserPremium(userId, backendIsPro);
+  const verifiedPremium = Boolean(isPro);
   const currentLocalCount = loadWebDownloadCount(userId);
 
   if (!verifiedPremium && currentLocalCount >= FREE_WEB_DOWNLOAD_LIMIT) {
@@ -1872,10 +1804,7 @@ export async function consumeWebDownloadSlot(
 
     if (res.status === 403) {
       const capped = saveWebDownloadCount(userId, FREE_WEB_DOWNLOAD_LIMIT);
-      if (!verifiedPremium) {
-        return { allowed: false, downloadCount: capped };
-      }
-      return { allowed: true, downloadCount: capped, remaining: null };
+      return { allowed: false, downloadCount: capped };
     }
 
     if (res.ok) {

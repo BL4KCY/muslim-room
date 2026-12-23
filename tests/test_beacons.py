@@ -33,7 +33,7 @@ class FakeRedis:
     self.data[key] = int(self.data.get(key, 0)) + 1
     return self.data[key]
 
-  async def expire(self, key: str, seconds: int) -> None:
+  async def expire(self, key: str, seconds: int, nx: bool = False) -> None:
     pass
 
   async def sadd(self, key: str, *members: str) -> int:

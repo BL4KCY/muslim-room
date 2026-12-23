@@ -17,11 +17,11 @@ import { COLORS } from './src/theme/colors';
 import { MobileLanguage } from './src/i18n/translations';
 import {
   MobileOfflinePlan,
-  clearMobileSession,
   completeGoogleCallbackUrlMobile,
   isMobileCurrentlyOffline,
   loadMobileCustomDisplayName,
   loadMobileUserPlan,
+  logoutMobile,
   maskEmailMobile,
   probeMobileConnection,
   readLastKnownOfflineUser,
@@ -30,6 +30,7 @@ import {
   saveMobileUserPlan,
   subscribeMobileConnectivity,
   subscribeMobilePremiumChanges,
+  trackMobileAction,
 } from './src/services/api';
 
 export default function App() {
@@ -209,7 +210,9 @@ export default function App() {
   }, [user, lastKnownOfflineUser]);
 
   const toggleLanguage = () => {
-    setLang((prev) => (prev === 'en' ? 'ar' : 'en'));
+    const next = lang === 'en' ? 'ar' : 'en';
+    setLang(next);
+    trackMobileAction('language.change', next);
   };
 
   if (!fontsLoaded || isRestoringSession) {
@@ -262,7 +265,7 @@ export default function App() {
             setUser((prev) => (prev ? { ...prev, ...patch } : prev))
           }
           onLogout={() => {
-            clearMobileSession();
+            void logoutMobile();
             setUser(null);
           }}
         />

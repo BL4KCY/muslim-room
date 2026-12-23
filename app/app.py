@@ -10,6 +10,7 @@ from redis_fastapi import FastAPIRedis, get_settings
 from starlette.middleware.sessions import SessionMiddleware
 
 from app.api.router import router as api_router
+from app.core.action_log import log_requests, setup_action_log
 from app.core.config import get_settings as get_app_settings
 from app.modules.realtime.publisher import create_publisher
 from app.modules.realtime.subscriber import start_subscriber
@@ -48,6 +49,7 @@ async def lifespan(app: FastAPI):
 
 
 def create_app():
+  setup_action_log()
   app = FastAPI(
     title=app_settings.app_name,
     version=app_settings.app_version,
@@ -89,6 +91,9 @@ def create_app():
         status_code=403, content={"detail": "cross-origin request rejected"}
       )
     return await call_next(request)
+
+  # Added last, so it also sees the requests refused by the other middlewares.
+  app.middleware("http")(log_requests)
 
   return app
 

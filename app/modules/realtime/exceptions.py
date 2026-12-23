@@ -6,4 +6,8 @@ class UnresponsiveConnection(Exception):
 
 
 class AuthenticationFailed(Exception):
-  """The first message was not a valid auth message with a valid token."""
+  """The auth message was invalid, or the session behind it has ended."""
+
+
+class TooManyMessages(Exception):
+  """The client is flooding the server."""

@@ -29,7 +29,6 @@ import {
   MobilePremiumSubscription,
   MobileRecentRecitation,
   clearMobileRecentRecitations,
-  clearMobileSession,
   clearSavedMobileAvatar,
   getPremiumPlanOptionById,
   getSavedMobileAvatarUri,
@@ -49,6 +48,7 @@ import {
   submitMobilePasswordReset,
   subscribeMobilePremiumChanges,
   syncMobileNotificationReminders,
+  trackMobileAction,
 } from '../services/api';
 import { PremiumActivationModal } from '../components/PremiumActivationModal';
 import { PRIVACY_POLICY } from '../content/privacy';
@@ -499,8 +499,10 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
       try {
         if (recentPlayerStatus.playing) {
           recentPlayer.pause();
+          trackMobileAction('playback.pause');
         } else {
           recentPlayer.play();
+          trackMobileAction('playback.resume');
         }
       } catch {
         // Ignore transient player error
@@ -716,6 +718,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
   };
 
   const applyNotificationPrefs = async (nextPrefs: MobileNotificationPrefs) => {
+    trackMobileAction('notifications.change');
     setNotifPrefs(nextPrefs);
     setIsSyncingNotifs(true);
     setNotifStatusMessage(null);
@@ -805,7 +808,6 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
 
   const handleSignOut = () => {
     setActiveModal('none');
-    clearMobileSession();
     onLogout();
   };
 
