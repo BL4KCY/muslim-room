@@ -327,7 +327,7 @@ const DraggableTrackRow: React.FC<DraggableTrackRowProps> = ({
           {names.surahLabel}
         </Text>
 
-        <View style={[styles.trackSubMetaRow, isRtl && styles.rtlRow]}>
+        <View style={[styles.trackSubMetaCol, isRtl && styles.trackSubMetaColRtl]}>
           <Text style={styles.trackQariName} numberOfLines={1}>
             {names.qariLabel}
             {track.added_by_username
@@ -4093,10 +4093,10 @@ const styles = StyleSheet.create({
     backgroundColor: '#0E2821',
     borderRadius: 14,
     paddingVertical: 10,
-    paddingHorizontal: 12,
+    paddingHorizontal: 10,
     borderWidth: 1,
     borderColor: 'transparent',
-    gap: 10,
+    gap: 8,
   },
   trackItemRowPlaying: {
     borderColor: '#D4AF37',
@@ -4125,10 +4125,12 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  trackSubMetaRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
+  trackSubMetaCol: {
+    alignItems: 'flex-start',
+    gap: 4,
+  },
+  trackSubMetaColRtl: {
+    alignItems: 'flex-end',
   },
   trackRiwayahPill: {
     paddingHorizontal: 6,
@@ -4200,9 +4202,9 @@ const styles = StyleSheet.create({
     color: '#0A221C',
   },
   trackIndexBadge: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
+    width: 24,
+    height: 24,
+    borderRadius: 12,
     backgroundColor: 'rgba(255, 255, 255, 0.06)',
     alignItems: 'center',
     justifyContent: 'center',
@@ -4220,6 +4222,7 @@ const styles = StyleSheet.create({
   },
   trackDetailsCol: {
     flex: 1,
+    minWidth: 0,
   },
   trackSurahTitle: {
     fontSize: 14,

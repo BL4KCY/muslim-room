@@ -7,6 +7,7 @@ import pytest
 from authlib.integrations.base_client.errors import MismatchingStateError, OAuthError
 from fastapi.responses import RedirectResponse
 from sqlmodel import Session, select
+from starlette.responses import RedirectResponse
 
 from app.core.config import get_settings
 from app.core.oauth import oauth
