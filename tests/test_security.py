@@ -4,6 +4,7 @@ import json
 import logging
 import re
 import time
+from io import StringIO
 
 import pytest
 from fastapi.testclient import TestClient
@@ -11,7 +12,12 @@ from sqlmodel import select
 from starlette.websockets import WebSocketDisconnect
 
 from app.app import app
-from app.core.action_log import HideQueryString
+from app.core.action_log import (
+  HideQueryString,
+  TerminalFormatter,
+  log_action,
+  setup_action_log,
+)
 from app.core.action_log import logger as action_logger
 from app.core.rate_limit import PASSWORD_ATTEMPTS
 from app.modules.realtime import service as realtime
@@ -276,3 +282,63 @@ def test_uvicorn_log_hides_query_strings():
   assert record.getMessage() == (
     '1.2.3.4:5 - "GET /api/v1/users/1/verify HTTP/1.1" 200'
   )
+
+
+@pytest.fixture
+def fresh_action_log(monkeypatch):
+  """setup_action_log() runs as if the server was just starting."""
+  access = logging.getLogger("uvicorn.access")
+  monkeypatch.setattr(action_logger, "handlers", [])
+  monkeypatch.setattr(action_logger, "propagate", True)
+  monkeypatch.setattr(access, "filters", [])
+  monkeypatch.setattr(access, "disabled", False)
+  return access
+
+
+@pytest.mark.parametrize("terminal", [True, False])
+def test_log_is_json_unless_in_a_terminal(fresh_action_log, monkeypatch, terminal):
+  stream = StringIO()
+  monkeypatch.setattr(stream, "isatty", lambda: terminal, raising=False)
+  monkeypatch.setattr("sys.stderr", stream)
+  setup_action_log()
+  log_action("refresh_token_reuse", ip="1.2.3.4")
+  line = stream.getvalue()
+  assert "refresh_token_reuse" in line
+  assert fresh_action_log.disabled is terminal
+  if terminal:
+    assert "\x1b[" in line
+  else:
+    assert json.loads(line)["ip"] == "1.2.3.4"
+
+
+def terminal_line(**entry) -> str:
+  message = json.dumps({"time": "2026-12-23T13:18:03+00:00", **entry})
+  record = logging.LogRecord("app.actions", logging.INFO, "", 0, message, None, None)
+  return TerminalFormatter().format(record)
+
+
+@pytest.mark.parametrize(
+  ("status", "color"), [(200, 32), (307, 36), (404, 33), (500, 31)]
+)
+def test_terminal_line_shows_the_request(status, color):
+  line = terminal_line(
+    action="my_profile",
+    method="GET",
+    path="/api/v1/users/me",
+    status=status,
+    duration_ms=8,
+    user_id=1,
+    request_id="8a49d15a",
+    platform="android",
+  )
+  assert f"\x1b[{color}m{status}\x1b[0m" in line
+  for text in ("GET", "/api/v1/users/me", "8 ms", "user 1", "android", "my_profile"):
+    assert text in line
+  assert ("8a49d15a" in line) is (status >= 400)
+
+
+def test_terminal_line_removes_control_characters():
+  line = terminal_line(action="ws.join", platform="a\x1b[2Jb\n", room="x\x07y")
+  assert "a?[2Jb?" in line
+  assert "room=x?y" in line
+  assert "\n" not in line

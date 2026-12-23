@@ -1,5 +1,7 @@
 """Action logs: one JSON object per line, for every request and client action.
 
+In a terminal the same entries are shown as short coloured lines instead.
+
 Never pass passwords, tokens or verification codes to `log_action`. Values sent by
 the client (platform, device...) are untrusted: useful for support, never as proof.
 """
@@ -8,6 +10,7 @@ import json
 import logging
 import re
 import secrets
+import sys
 import time
 from collections.abc import Mapping
 from datetime import UTC, datetime
@@ -31,11 +34,69 @@ class HideQueryString(logging.Filter):
     return True
 
 
+RED, GREEN, YELLOW, CYAN = 31, 32, 33, 36
+BOLD, DIM = 1, 2
+
+
+def _paint(value: Any, style: int, width: int = 0) -> str:
+  # Client values may hold control characters, which could change the terminal.
+  text = "".join(c if c.isprintable() else "?" for c in str(value))
+  return f"\x1b[{style}m{text:<{width}}\x1b[0m"
+
+
+def _status_color(status: int) -> int:
+  if status >= 500:
+    return RED
+  if status >= 400:
+    return YELLOW
+  return CYAN if status >= 300 else GREEN
+
+
+class TerminalFormatter(logging.Formatter):
+  """One aligned, coloured line per entry, for reading while developing."""
+
+  def format(self, record: logging.LogRecord) -> str:
+    entry = json.loads(record.getMessage())
+    local_time = datetime.fromisoformat(entry.pop("time")).astimezone()
+    action = entry.pop("action")
+    user_id = entry.pop("user_id", None)
+    user = "-" if user_id is None else f"user {user_id}"
+    platform = entry.pop("platform", None) or "-"
+    # Kept in the JSON logs, too long for a terminal line.
+    for key in ("device", "app_version", "ip", "occurred_at"):
+      entry.pop(key, None)
+
+    parts = [_paint(f"{local_time:%H:%M:%S}", DIM)]
+    if "status" in entry:
+      status = entry["status"]
+      parts += [
+        _paint(entry["method"], CYAN, 7),
+        _paint(status, _status_color(status)),
+        _paint(entry["path"], BOLD, 34),
+        _paint(f"{entry['duration_ms']} ms", DIM, 8),
+        _paint(user, CYAN, 8),
+        _paint(platform, DIM, 8),
+        _paint(action, DIM),
+      ]
+      if status >= 400:
+        parts.append(_paint(f"req {entry['request_id']}", DIM))
+    else:
+      parts += [_paint("EVENT", CYAN, 11), _paint(action, BOLD, 34)]
+      parts += [_paint(user, CYAN, 8), _paint(platform, DIM, 8)]
+      parts += [_paint(f"{k}={v}", DIM) for k, v in entry.items() if v is not None]
+    return "  ".join(parts)
+
+
 def setup_action_log() -> None:
   if logger.handlers:
     return
   handler = logging.StreamHandler()
-  handler.setFormatter(logging.Formatter("%(message)s"))
+  if sys.stderr.isatty():
+    handler.setFormatter(TerminalFormatter())
+    # It would repeat every request.
+    logging.getLogger("uvicorn.access").disabled = True
+  else:
+    handler.setFormatter(logging.Formatter("%(message)s"))
   logger.addHandler(handler)
   logger.setLevel(logging.INFO)
   logger.propagate = False

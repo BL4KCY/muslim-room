@@ -39,6 +39,7 @@ permission tests in `tests/test_playlists.py`, `tests/test_trackvote.py` and
 
 Each line is a JSON object on the server's standard error output, with the time, action,
 user, platform, device and app version. HTTP lines add the status, IP and request ID.
+When the server runs in a terminal, it shows shorter coloured lines instead.
 
 - **HTTP requests:** all of them (`app/core/action_log.py`).
 - **WebSocket:** connect, join, leave, message and disconnect. Message content is not
