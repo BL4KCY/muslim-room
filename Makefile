@@ -45,3 +45,6 @@ start_fresh:
 
 phone:
 	@bash scripts/phone.sh
+.PHONY: phone apk
+apk:
+	@bash scripts/apk.sh
