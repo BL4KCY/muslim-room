@@ -2,6 +2,7 @@ from datetime import UTC, datetime
 
 from authlib.integrations.base_client.errors import MismatchingStateError
 from sqlmodel import Session, select
+from starlette.responses import RedirectResponse
 
 from app.core.config import get_settings
 from app.core.oauth import oauth
@@ -119,3 +120,35 @@ def test_google_state_mismatch_is_rejected(client, session, monkeypatch):
   stub_google(monkeypatch, error=MismatchingStateError())
   response = client.get("/api/v1/auth/google/callback", follow_redirects=False)
   assert response.status_code == 400
+
+
+def stub_google_redirect(monkeypatch):
+  async def fake(request, redirect_uri):
+    return RedirectResponse("https://accounts.google.com/", status_code=302)
+
+  monkeypatch.setattr(oauth.google, "authorize_redirect", fake)
+
+
+def google_round_trip(client, redirect_to):
+  client.get(
+    "/api/v1/auth/google",
+    params={"redirect_to": redirect_to},
+    follow_redirects=False,
+  )
+  return client.get("/api/v1/auth/google/callback", follow_redirects=False)
+
+
+def test_google_app_login_returns_token_to_app(client, monkeypatch):
+  stub_google(monkeypatch)
+  stub_google_redirect(monkeypatch)
+  response = google_round_trip(client, "quranroom://auth/google")
+  target, token = response.headers["location"].split("#access_token=")
+  assert target == "quranroom://auth/google"
+  assert decode_access_token(token)["sub"] == "new"
+
+
+def test_google_login_ignores_unlisted_redirect(client, monkeypatch):
+  stub_google(monkeypatch)
+  stub_google_redirect(monkeypatch)
+  response = google_round_trip(client, "https://evil.example.com/auth/google")
+  assert response.headers["location"] == get_settings().google_post_login_redirect

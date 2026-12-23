@@ -127,17 +127,29 @@ async def register(user_create: UserCreate, session: SessionDep, redis: AsyncRed
 
 
 @router.get("/google", dependencies=[Depends(google_rate_limit)])
-async def google_auth(request: Request):
+async def google_auth(request: Request, redirect_to: str | None = None):
+  # Always overwrite, so an abandoned app login cannot affect a later web one.
+  if redirect_to in app_settings.google_mobile_redirects:
+    request.session["google_mobile_redirect"] = redirect_to
+  else:
+    request.session.pop("google_mobile_redirect", None)
   redirect_uri = request.url_for("google_callback")
   return await oauth.google.authorize_redirect(request, redirect_uri)
 
 
 @router.get("/google/callback", include_in_schema=False)
 async def google_callback(
-  token: Annotated[Token, Depends(continue_with_google)], response: Response
+  request: Request,
+  token: Annotated[Token, Depends(continue_with_google)],
+  response: Response,
 ):
+  location = app_settings.google_post_login_redirect
+  mobile_redirect = request.session.pop("google_mobile_redirect", None)
+  if mobile_redirect:
+    # The app cannot read browser cookies, so it gets the token in the fragment.
+    location = f"{mobile_redirect}#access_token={token.access_token}"
   response.status_code = 307
-  response.headers["Location"] = app_settings.google_post_login_redirect
+  response.headers["Location"] = location
   return response
 
 
