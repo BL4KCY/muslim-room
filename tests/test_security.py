@@ -37,7 +37,10 @@ def actions():
 
   class Collect(logging.Handler):
     def emit(self, record):
-      entries.append(json.loads(record.getMessage()))
+      entry = json.loads(record.getMessage())
+      # Logged by a background task, so it could land after the tested request.
+      if entry["action"] != "ws.subscribed":
+        entries.append(entry)
 
   handler = Collect()
   action_logger.addHandler(handler)
