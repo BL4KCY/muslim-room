@@ -49,8 +49,18 @@ export default function Page() {
   const [authInitialMode, setAuthInitialMode] = useState<'login' | 'signup'>('login');
   const [authInitialError, setAuthInitialError] = useState<string | null>(null);
   const [user, setUser] = useState<UserProfile | null>(null);
+  const [resetToken, setResetToken] = useState<string | null>(null);
 
   useEffect(() => {
+    // Arriving from the reset email: keep the token, drop it from the address bar.
+    const linkToken = new URLSearchParams(window.location.search).get('reset_token');
+    if (linkToken) {
+      window.history.replaceState({}, document.title, window.location.pathname);
+      setResetToken(linkToken);
+      setView('auth');
+      return;
+    }
+
     let cancelled = false;
     (async () => {
       const oauthResult = await completeWebGoogleCallbackFromUrl();
@@ -87,13 +97,16 @@ export default function Page() {
         lang={lang}
         initialMode={authInitialMode}
         initialError={authInitialError}
+        initialResetToken={resetToken}
         onToggleLang={toggleLanguage}
         onAuthenticated={(loggedInUser) => {
           setAuthInitialError(null);
+          setResetToken(null);
           setUser(loggedInUser);
           setView('landing');
         }}
         onBackToLanding={() => {
+          setResetToken(null);
           setAuthInitialError(null);
           setView('landing');
         }}

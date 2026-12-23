@@ -316,6 +316,50 @@ export async function verifyEmailCodeWeb(userId: number, code: string): Promise<
   }
 }
 
+/** `POST /auth/forgot-password`. The answer is the same whether or not the account exists. */
+export async function requestPasswordResetWeb(email: string): Promise<void> {
+  const res = await fetch(`${getApiBaseUrl()}/auth/forgot-password`, {
+    method: 'POST',
+    credentials: 'include',
+    headers: buildRoadmapHeaders(),
+    body: JSON.stringify({ email: email.trim() }),
+  });
+  if (!res.ok) {
+    const data = await res.json().catch(() => null);
+    throw new WebApiError(
+      res.status,
+      extractApiError(data, `Could not request password reset (HTTP ${res.status})`)
+    );
+  }
+}
+
+/** Accepts either the raw reset token or the whole link from the email. */
+export function extractPasswordResetToken(tokenOrLink: string): string {
+  const trimmed = tokenOrLink.trim();
+  const match = trimmed.match(/[?&]token=([^&#\s]*)/);
+  return match ? match[1] : trimmed;
+}
+
+/** `POST /auth/reset-password` */
+export async function resetPasswordWeb(
+  token: string,
+  newPassword: string
+): Promise<void> {
+  const res = await fetch(`${getApiBaseUrl()}/auth/reset-password`, {
+    method: 'POST',
+    credentials: 'include',
+    headers: buildRoadmapHeaders(),
+    body: JSON.stringify({ token, new_password: newPassword }),
+  });
+  if (!res.ok) {
+    const data = await res.json().catch(() => null);
+    throw new WebApiError(
+      res.status,
+      extractApiError(data, `Password reset failed (HTTP ${res.status})`)
+    );
+  }
+}
+
 export async function loginWithPasswordWeb(
   identifier: string,
   password: string

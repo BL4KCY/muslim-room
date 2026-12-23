@@ -1,6 +1,18 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   reactStrictMode: true,
+  // The reset email links to GET /api/v1/auth/reset-password?token=..., which the
+  // backend does not serve. The query match leaves the POST call untouched.
+  async redirects() {
+    return [
+      {
+        source: '/api/v1/auth/reset-password',
+        has: [{ type: 'query', key: 'token', value: '(?<token>.*)' }],
+        destination: '/?reset_token=:token',
+        permanent: false,
+      },
+    ];
+  },
   async rewrites() {
     const backendOrigin = (
       process.env.BACKEND_URL ||

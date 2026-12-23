@@ -17,11 +17,13 @@ import {
 import { UserProfile } from '../types/quran';
 import { Language, TRANSLATIONS } from '../i18n/translations';
 import { quranKareemCalligraphyUrl } from '../data/assets';
+import { ForgotPasswordForm } from './ForgotPasswordForm';
 
 interface AuthPageProps {
   lang: Language;
   initialMode?: 'login' | 'signup';
   initialError?: string | null;
+  initialResetToken?: string | null;
   onToggleLang: () => void;
   onAuthenticated: (user: UserProfile) => void;
   onBackToLanding?: () => void;
@@ -31,6 +33,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
   lang,
   initialMode = 'login',
   initialError = null,
+  initialResetToken = null,
   onToggleLang,
   onAuthenticated,
   onBackToLanding,
@@ -43,6 +46,10 @@ export const AuthPage: React.FC<AuthPageProps> = ({
   const [password, setPassword] = useState('');
   const [errorMessage, setErrorMessage] = useState<string | null>(initialError);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isForgotPassword, setIsForgotPassword] = useState(
+    Boolean(initialResetToken)
+  );
+  const [noticeMessage, setNoticeMessage] = useState<string | null>(null);
 
   // Email verification step after sign up
   const [pendingVerification, setPendingVerification] = useState<{
@@ -84,6 +91,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
     e.preventDefault();
     if (isSubmitting) return;
     setErrorMessage(null);
+    setNoticeMessage(null);
 
     const trimmedFullName = fullName.trim().replace(/\s+/g, ' ');
     const trimmedUsername = username.trim();
@@ -370,6 +378,22 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                 </button>
               </div>
             </div>
+          ) : isForgotPassword ? (
+            <ForgotPasswordForm
+              lang={lang}
+              initialEmail={email.includes('@') ? email.trim() : ''}
+              initialToken={initialResetToken}
+              onBackToSignIn={() => setIsForgotPassword(false)}
+              onResetComplete={() => {
+                setIsForgotPassword(false);
+                setPassword('');
+                setNoticeMessage(
+                  lang === 'ar'
+                    ? 'تم تغيير كلمة المرور. يرجى تسجيل الدخول.'
+                    : 'Password changed. Please sign in.'
+                );
+              }}
+            />
           ) : (
             <>
               {/* Top Mode Tabs */}
@@ -402,6 +426,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                   onClick={() => {
                     setIsSignup(true);
                     setErrorMessage(null);
+                    setNoticeMessage(null);
                   }}
                 >
                   {t.signupTitle}
@@ -414,6 +439,15 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                   role="alert"
                 >
                   {errorMessage}
+                </div>
+              )}
+
+              {noticeMessage && (
+                <div
+                  className="bg-teal-400/15 border border-teal-400 text-teal-100 rounded-xl p-3 text-sm text-center mb-4 font-tajawal"
+                  role="status"
+                >
+                  {noticeMessage}
                 </div>
               )}
 
@@ -474,6 +508,20 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder={t.passwordLabel}
                 />
+
+                {!isSignup && (
+                  <button
+                    type="button"
+                    className="self-end bg-transparent border-0 text-[#F0CE63] underline cursor-pointer font-tajawal text-[0.83rem] px-1 hover:text-[#FFF5CC]"
+                    onClick={() => {
+                      setErrorMessage(null);
+                      setNoticeMessage(null);
+                      setIsForgotPassword(true);
+                    }}
+                  >
+                    {lang === 'ar' ? 'نسيت كلمة المرور؟' : 'Forgot password?'}
+                  </button>
+                )}
 
                 <button
                   type="submit"
