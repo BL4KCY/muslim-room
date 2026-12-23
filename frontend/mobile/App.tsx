@@ -162,11 +162,8 @@ export default function App() {
       }
     });
 
-    // Probe connection immediately and periodically so dropping Wi-Fi / data switches the whole app to OfflineScreen
+    // Probe connection immediately; the periodic probe lives in its own effect below
     void probeMobileConnection();
-    const intervalId = setInterval(() => {
-      void probeMobileConnection();
-    }, 8000);
 
     const appStateSub = AppState.addEventListener('change', (nextState) => {
       if (nextState === 'active') {
@@ -178,10 +175,21 @@ export default function App() {
       cancelled = true;
       sub.remove();
       unsubConn();
-      clearInterval(intervalId);
       appStateSub.remove();
     };
   }, []);
+
+  // Periodic reachability check: slow while online (normal requests already report a
+  // lost connection), fast while offline so the app recovers quickly.
+  useEffect(() => {
+    const intervalId = setInterval(
+      () => {
+        void probeMobileConnection();
+      },
+      isConnectionDown ? 8000 : 60000
+    );
+    return () => clearInterval(intervalId);
+  }, [isConnectionDown]);
 
   useEffect(() => {
     const activeOfflineOwner = user || lastKnownOfflineUser;

@@ -36,3 +36,4 @@ all:
 
 stop:
 	@tmux kill-session -t =muslim
+
