@@ -69,7 +69,6 @@ import {
   MajlisPlaceTime,
   MajlisPlaceTimeBadges,
   MajlisPlaceTimeFields,
-  MyCityPicker,
   fromLocalInput,
   placeTimeError,
   toLocalInput,
@@ -2643,6 +2642,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             onUpdateUser={onUpdateUser}
             section={settingsSection}
             onSectionChange={handleOpenSettingsPage}
+            onCityChanged={() => void loadVoteEventsFromBackend(true)}
             onBack={handleScrollToTop}
             onLogout={onLogout}
             onToggleLang={onToggleLang}
@@ -3199,13 +3199,6 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             </h2>
 
             <div className="flex items-center gap-3 flex-wrap">
-              {user && (
-                <MyCityPicker
-                  lang={lang}
-                  onChanged={() => void loadVoteEventsFromBackend(true)}
-                  onError={showWebToast}
-                />
-              )}
               <button
                 type="button"
                 onClick={() => {

@@ -314,6 +314,34 @@ export interface MobileCurrentUser {
   plan?: 'free' | 'pro' | 'premium' | string;
   is_pro?: boolean;
   download_count?: number;
+  city?: MobileCity | null;
+}
+
+/** Mirrors the backend's `City` enum; `Global` means not set. */
+export const MOBILE_CITIES = [
+  'Global',
+  'Casablanca',
+  'Rabat',
+  'Marrakech',
+  'Sidi_Slimane',
+  'BenGuerir',
+  'Guercif',
+  'Taoujdate',
+  'Sidi_Bibi',
+  'Khmissate',
+  'Berlin',
+] as const;
+
+export type MobileCity = (typeof MOBILE_CITIES)[number];
+
+export function fetchMobileCity(): Promise<MobileCity> {
+  return mobilePlaylistRequest<MobileCurrentUser>('GET', '/users/me').then(
+    (user) => user.city ?? 'Global'
+  );
+}
+
+export function updateMobileCity(city: MobileCity): Promise<MobileCurrentUser> {
+  return mobilePlaylistRequest<MobileCurrentUser>('PATCH', '/users/me', { city });
 }
 
 export interface ApiDownloadResponse {

@@ -42,6 +42,10 @@ import {
   pickAndPersistMobileAvatar,
   recordMobileRecentRecitation,
   requestMobilePasswordResetForCurrentUser,
+  MOBILE_CITIES,
+  MobileCity,
+  fetchMobileCity,
+  updateMobileCity,
   saveMobileCustomDisplayName,
   saveMobileFavoriteReciterId,
   sendTestMobileNotification,
@@ -143,6 +147,19 @@ function getRecentRecitationDisplay(
 
   return { surahLabel, qariLabel, riwayahLabel };
 }
+
+const CITY_AR: Record<Exclude<MobileCity, 'Global'>, string> = {
+  Casablanca: 'الدار البيضاء',
+  Rabat: 'الرباط',
+  Marrakech: 'مراكش',
+  Sidi_Slimane: 'سيدي سليمان',
+  BenGuerir: 'ابن جرير',
+  Guercif: 'جرسيف',
+  Taoujdate: 'تاوجطات',
+  Sidi_Bibi: 'سيدي بيبي',
+  Khmissate: 'الخميسات',
+  Berlin: 'برلين',
+};
 
 type SettingsModalType =
   | 'none'
@@ -811,6 +828,31 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
     onLogout();
   };
 
+  // City: loaded when Personal Information opens, saved with "Save Changes".
+  const [city, setCity] = useState<MobileCity | null>(null);
+  const [savedCity, setSavedCity] = useState<MobileCity | null>(null);
+  const [cityError, setCityError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (activeModal !== 'personalInfo') return;
+    let cancelled = false;
+    setCity(null);
+    setCityError(null);
+    fetchMobileCity()
+      .then((current) => {
+        if (cancelled) return;
+        setCity(current);
+        setSavedCity(current);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setCityError(lang === 'ar' ? 'تعذر تحميل المدينة.' : 'Could not load your city.');
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeModal, lang]);
+
   const handleSavePersonalInfo = async () => {
     const candidate = displayName.trim();
     if (candidate.length >= 2) {
@@ -820,6 +862,17 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
         onDisplayNameChange?.(saved);
       } catch {
         // Keep current display name if validation fails
+      }
+    }
+    if (city !== null && city !== savedCity) {
+      try {
+        await updateMobileCity(city);
+        setSavedCity(city);
+        setCityError(null);
+      } catch {
+        // Keep the sheet open so the user sees it was not saved
+        setCityError(lang === 'ar' ? 'تعذر حفظ المدينة.' : 'Could not save your city.');
+        return;
       }
     }
     setSaveBannerVisible(true);
@@ -1463,6 +1516,49 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
                     </Text>
                   </TouchableOpacity>
                 </View>
+              </View>
+
+              {/* City: decides which city-restricted Majalis this user can see */}
+              <View style={styles.inputGroup}>
+                <Text
+                  style={[
+                    styles.inputLabel,
+                    isRtl ? styles.alignRtlText : styles.alignLtrText,
+                  ]}
+                >
+                  {lang === 'ar' ? 'مدينتي' : 'My city'}
+                </Text>
+                {city !== null && (
+                  <View style={[styles.cityPillsRow, isRtl && styles.rtlRow]}>
+                    {MOBILE_CITIES.map((option) => (
+                      <TouchableOpacity
+                        key={option}
+                        style={[
+                          styles.cityPill,
+                          city === option && styles.choicePillActive,
+                        ]}
+                        onPress={() => setCity(option)}
+                        accessibilityState={{ selected: city === option }}
+                      >
+                        <Text
+                          style={[
+                            styles.choicePillText,
+                            city === option && styles.choicePillTextActive,
+                          ]}
+                        >
+                          {option === 'Global'
+                            ? lang === 'ar'
+                              ? 'غير محددة'
+                              : 'Not set'
+                            : lang === 'ar'
+                              ? CITY_AR[option]
+                              : option.replace('_', ' ')}
+                        </Text>
+                      </TouchableOpacity>
+                    ))}
+                  </View>
+                )}
+                {cityError && <Text style={styles.cityErrorText}>{cityError}</Text>}
               </View>
 
               {/* Save Button */}
@@ -3089,6 +3185,23 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     borderWidth: 1,
     borderColor: 'rgba(255, 255, 255, 0.08)',
+  },
+  cityPillsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  cityPill: {
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: 'rgba(212, 175, 55, 0.25)',
+  },
+  cityErrorText: {
+    color: '#F2A0A0',
+    fontSize: 12,
+    marginTop: 6,
   },
   choicePillActive: {
     backgroundColor: '#1B473A',

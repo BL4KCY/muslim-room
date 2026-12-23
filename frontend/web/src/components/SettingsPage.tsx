@@ -24,6 +24,7 @@ import {
   saveWebCustomDisplayName,
 } from '../services/api';
 import { PremiumSection } from './PremiumSection';
+import { MyCityPicker } from './MajlisSchedule';
 
 export type SettingsSection = 'profile' | 'settings' | 'upgrade' | 'download' | 'recents';
 
@@ -49,6 +50,7 @@ interface SettingsPageProps {
   onUpdateUser?: (patch: Partial<UserProfile>) => void;
   section: SettingsSection;
   onSectionChange: (section: SettingsSection) => void;
+  onCityChanged: () => void;
   onBack: () => void;
   onLogout?: () => void;
   onToggleLang: () => void;
@@ -70,6 +72,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   onUpdateUser,
   section,
   onSectionChange,
+  onCityChanged,
   onBack,
   onLogout,
   onToggleLang,
@@ -597,6 +600,18 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                   )}
                 </div>
               </form>
+
+              {/* City: decides which city-restricted Majalis this user can see */}
+              <div className="pt-4 border-t border-white/10">
+                <MyCityPicker
+                  lang={lang}
+                  onChanged={() => {
+                    showProfileNotice('success', lang === 'ar' ? 'تم تحديث المدينة.' : 'City updated.');
+                    onCityChanged();
+                  }}
+                  onError={(message) => showProfileNotice('error', message)}
+                />
+              </div>
 
               {/* Change Preferred Reciter */}
               <div className="pt-2 border-t border-white/10">
