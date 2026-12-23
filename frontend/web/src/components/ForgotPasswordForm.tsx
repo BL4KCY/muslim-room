@@ -82,8 +82,8 @@ export const ForgotPasswordForm: React.FC<ForgotPasswordFormProps> = ({
     if (!token) {
       setErrorMessage(
         tr(
-          'Please paste the reset token or link from your email.',
-          'يرجى لصق رمز أو رابط الاستعادة من بريدك الإلكتروني.'
+          'Please paste the reset token from your email.',
+          'يرجى لصق رمز الاستعادة من بريدك الإلكتروني.'
         )
       );
       return;
@@ -112,14 +112,14 @@ export const ForgotPasswordForm: React.FC<ForgotPasswordFormProps> = ({
       <p className="text-xs text-sage text-center mb-4 font-tajawal" role="status">
         {step === 'request'
           ? tr(
-              'Enter your email and we will send you a reset link.',
-              'أدخل بريدك الإلكتروني وسنرسل إليك رابط الاستعادة.'
+              'Enter your email and we will send you a reset token.',
+              'أدخل بريدك الإلكتروني وسنرسل إليك رمز الاستعادة.'
             )
           : initialToken
             ? tr('Choose your new password.', 'اختر كلمة المرور الجديدة.')
             : tr(
-                'If an account exists for that email, a reset message was sent. Paste its link or token below.',
-                'إذا كان البريد مسجلاً، فقد أرسلنا رسالة الاستعادة. الصق الرابط أو الرمز أدناه.'
+                'If an account exists for that email, a reset message was sent. Paste its token below.',
+                'إذا كان البريد مسجلاً، فقد أرسلنا رسالة الاستعادة. الصق الرمز أدناه.'
               )}
       </p>
 
@@ -159,8 +159,8 @@ export const ForgotPasswordForm: React.FC<ForgotPasswordFormProps> = ({
                 autoComplete="off"
                 value={tokenOrLink}
                 onChange={(e) => setTokenOrLink(e.target.value)}
-                placeholder={tr('Reset link or token', 'رابط أو رمز الاستعادة')}
-                aria-label={tr('Reset link or token', 'رابط أو رمز الاستعادة')}
+                placeholder={tr('Reset token', 'رمز الاستعادة')}
+                aria-label={tr('Reset token', 'رمز الاستعادة')}
               />
             )}
             <input
@@ -194,7 +194,7 @@ export const ForgotPasswordForm: React.FC<ForgotPasswordFormProps> = ({
           {isSubmitting
             ? tr('Please wait...', 'جاري المعالجة...')
             : step === 'request'
-              ? tr('Send reset link', 'إرسال رابط الاستعادة')
+              ? tr('Send reset token', 'إرسال رمز الاستعادة')
               : tr('Change password', 'تغيير كلمة المرور')}
         </button>
       </form>

@@ -575,8 +575,8 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
       setResetIsError(false);
       setResetStatusMsg(
         lang === 'ar'
-          ? `أرسلنا رابط/رمز إعادة التعيين إلى ${res.maskedEmail}`
-          : `We sent a password reset link/token to ${res.maskedEmail}`
+          ? `أرسلنا رمز إعادة التعيين إلى ${res.maskedEmail}`
+          : `We sent a password reset token to ${res.maskedEmail}`
       );
     } catch (err) {
       setResetIsError(true);
@@ -601,8 +601,8 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
       setResetIsError(true);
       setResetStatusMsg(
         lang === 'ar'
-          ? 'يرجى إدخال رمز أو رابط إعادة التعيين المرسل إلى بريدك.'
-          : 'Please paste the reset token (or reset link) from your email.'
+          ? 'يرجى إدخال رمز إعادة التعيين المرسل إلى بريدك.'
+          : 'Please paste the reset token from your email.'
       );
       return;
     }
@@ -2405,7 +2405,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
                     ]}
                   >
                     {lang === 'ar'
-                      ? `سنرسل رمز/رابط إعادة تعيين كلمة المرور إلى بريدك المسجل (${resetMaskedEmail}).`
+                      ? `سنرسل رمز إعادة تعيين كلمة المرور إلى بريدك المسجل (${resetMaskedEmail}).`
                       : `We will send a password reset token to your verified email (${resetMaskedEmail}).`}
                   </Text>
 
@@ -2453,8 +2453,8 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
                     ]}
                   >
                     {lang === 'ar'
-                      ? 'الصق رمز إعادة التعيين (أو الرابط المرسل لبريدك) وأدخل كلمة المرور الجديدة.'
-                      : 'Paste the reset token (or reset link) from your email and choose a new password.'}
+                      ? 'الصق رمز إعادة التعيين المرسل إلى بريدك وأدخل كلمة المرور الجديدة.'
+                      : 'Paste the reset token from your email and choose a new password.'}
                   </Text>
 
                   <View style={styles.inputGroup}>
@@ -2465,8 +2465,8 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
                       ]}
                     >
                       {lang === 'ar'
-                        ? 'رمز أو رابط إعادة التعيين'
-                        : 'Reset Token or Link'}
+                        ? 'رمز إعادة التعيين'
+                        : 'Reset Token'}
                     </Text>
                     <TextInput
                       style={[
