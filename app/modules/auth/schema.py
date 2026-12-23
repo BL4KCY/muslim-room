@@ -37,6 +37,13 @@ class ResetPasswordRequest(BaseModel):
   new_password: Password
 
 
+class GoogleExchangeRequest(BaseModel):
+  """The code from the app link, and the secret whose hash started the login."""
+
+  code: str = Field(min_length=1, max_length=128)
+  code_verifier: str = Field(pattern=r"^[A-Za-z0-9._~-]{43,128}$")
+
+
 class ResendVerificationRequest(BaseModel):
   model_config = ConfigDict(
     json_schema_extra={"examples": [{"email": "alice@example.com"}]}

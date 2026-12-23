@@ -11,6 +11,7 @@
 
 import { Platform } from 'react-native';
 import * as SecureStore from 'expo-secure-store';
+import * as Crypto from 'expo-crypto';
 import * as ExpoLinking from 'expo-linking';
 import * as WebBrowser from 'expo-web-browser';
 import * as ImagePicker from 'expo-image-picker';
@@ -398,7 +399,7 @@ export async function loginMobile(
 /**
  * Validates an access token against GET /users/me and persists it in expo-secure-store.
  */
-export async function loginWithTokenMobile(
+async function loginWithTokenMobile(
   accessToken: string
 ): Promise<MobileCurrentUser> {
   const cleanToken = accessToken.trim();
@@ -429,59 +430,15 @@ export async function loginWithTokenMobile(
   return currentUser as MobileCurrentUser;
 }
 
-function extractOAuthCallbackParams(rawUrl: string): Record<string, string> {
-  const out: Record<string, string> = {};
-  const hashIdx = rawUrl.indexOf('#');
-  const queryIdx = rawUrl.indexOf('?');
-
-  if (queryIdx !== -1) {
-    const queryEnd = hashIdx !== -1 && hashIdx > queryIdx ? hashIdx : rawUrl.length;
-    const queryParams = new URLSearchParams(rawUrl.slice(queryIdx + 1, queryEnd));
-    queryParams.forEach((v, k) => {
-      out[k] = v;
-    });
-  }
-
-  if (hashIdx !== -1) {
-    const hashParams = new URLSearchParams(rawUrl.slice(hashIdx + 1));
-    hashParams.forEach((v, k) => {
-      out[k] = v;
-    });
-  }
-
-  return out;
-}
+/** Must match MOBILE_GOOGLE_REDIRECT in the backend. */
+const GOOGLE_REDIRECT_URL = 'quranroom://auth/google';
 
 /**
- * Completes a Google OAuth redirect URL returned to the mobile app
- * (`#access_token` fragment or `?oauth_error`).
- */
-export async function completeGoogleCallbackUrlMobile(
-  callbackUrl: string
-): Promise<MobileCurrentUser | null> {
-  if (!callbackUrl || !callbackUrl.includes('auth/google')) {
-    return null;
-  }
-
-  const params = extractOAuthCallbackParams(callbackUrl);
-  const oauthError = params.oauth_error || params.error || params.detail;
-  if (oauthError) {
-    throw new Error(oauthError);
-  }
-
-  if (params.access_token) {
-    return loginWithTokenMobile(params.access_token);
-  }
-
-  return null;
-}
-
-/**
- * Launches the backend Google OAuth flow (`/api/v1/auth/google`) in an in-app
- * secure browser session and completes sign-in upon redirect back.
+ * Signs in with Google in an in-app browser (PKCE). The link back to the app only
+ * carries a one-time code: another app could read that link, but it cannot use the
+ * code without `verifier`, which never leaves this function except to the backend.
  */
 export async function signInWithGoogleMobile(): Promise<MobileCurrentUser | null> {
-  const redirectTo = ExpoLinking.createURL('auth/google');
   const rawOAuthBase = (
     process.env.EXPO_PUBLIC_OAUTH_URL || getMobileApiBaseUrl()
   ).replace(/\/+$/, '');
@@ -489,20 +446,44 @@ export async function signInWithGoogleMobile(): Promise<MobileCurrentUser | null
     ? rawOAuthBase
     : `${rawOAuthBase}/api/v1`;
 
-  const authUrl = `${oauthApiBase}/auth/google?redirect_to=${encodeURIComponent(
-    redirectTo
-  )}`;
+  const verifier = Array.from(Crypto.getRandomBytes(32), (byte) =>
+    byte.toString(16).padStart(2, '0')
+  ).join('');
+  const hash = await Crypto.digestStringAsync(
+    Crypto.CryptoDigestAlgorithm.SHA256,
+    verifier,
+    { encoding: Crypto.CryptoEncoding.BASE64 }
+  );
+  const challenge = hash.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 
-  const result = await WebBrowser.openAuthSessionAsync(authUrl, redirectTo);
+  const authUrl =
+    `${oauthApiBase}/auth/google?redirect_to=${encodeURIComponent(GOOGLE_REDIRECT_URL)}` +
+    `&code_challenge=${challenge}`;
+  const result = await WebBrowser.openAuthSessionAsync(authUrl, GOOGLE_REDIRECT_URL);
   if (result.type !== 'success' || !result.url) {
     return null;
   }
 
-  const user = await completeGoogleCallbackUrlMobile(result.url);
-  if (!user) {
-    throw new Error('Google sign-in did not return a session token.');
+  const params = ExpoLinking.parse(result.url).queryParams ?? {};
+  if (typeof params.oauth_error === 'string') {
+    throw new Error(params.oauth_error);
   }
-  return user;
+  if (typeof params.code !== 'string') {
+    throw new Error('Google sign-in did not return a login code.');
+  }
+
+  const res = await mobileFetch(`${oauthApiBase}/auth/google/exchange`, {
+    method: 'POST',
+    headers: buildMobileHeaders(),
+    body: JSON.stringify({ code: params.code, code_verifier: verifier }),
+  });
+  const data = await res.json().catch(() => null);
+  if (!res.ok || typeof data?.access_token !== 'string') {
+    throw new Error(
+      extractMobileApiError(data, `Google sign-in failed (HTTP ${res.status})`)
+    );
+  }
+  return loginWithTokenMobile(data.access_token);
 }
 
 /**
