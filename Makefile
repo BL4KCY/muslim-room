@@ -26,7 +26,7 @@ web:
 	@cd frontend/web && bun run dev
 
 mobile:
-	@cd frontend/mobile && bun run start
+	@cd frontend/mobile && bun run tunnel
 
 .PHONY: all stop
 

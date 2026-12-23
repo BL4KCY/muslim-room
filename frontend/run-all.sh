@@ -17,6 +17,11 @@ if tmux has-session -t "=$SESSION" 2>/dev/null; then
   exit 0
 fi
 
+# Install dependencies first, so a fresh clone works and a failure shows up here.
+for app in web mobile; do
+  (cd "$ROOT/frontend/$app" && bun install)
+done
+
 docker compose -f "$ROOT/docker-compose.yaml" up -d redis
 
 # Each window runs a shell, so it stays open (with the error) if a command fails.
