@@ -42,3 +42,6 @@ start_fresh:
 	@rm -f migrations/versions/*.py
 	@uv run alembic revision --autogenerate -m "initial schema"
 	@uv run alembic upgrade head
+
+phone:
+	@bash scripts/phone.sh
