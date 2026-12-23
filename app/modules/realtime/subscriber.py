@@ -5,6 +5,7 @@ from contextlib import suppress
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
 
+from app.core.action_log import log_action
 from app.core.config import get_settings
 from app.modules.realtime.access import get_access_checker
 from app.modules.realtime.manager import manager
@@ -52,7 +53,7 @@ async def start_subscriber() -> None:
 
     try:
       await pubsub.psubscribe(ROOM_PATTERN)
-      print(f"Subscribed to '{ROOM_PATTERN}'")
+      log_action("ws.subscribed", rooms=ROOM_PATTERN)
       # A revocation may have been published while we were not listening.
       await manager.recheck_all(get_access_checker())
 

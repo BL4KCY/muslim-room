@@ -1,3 +1,4 @@
+import pytest
 from fastapi.testclient import TestClient
 from sqlmodel import select
 
@@ -116,3 +117,24 @@ def test_cross_origin_cookie_post_is_rejected(client, session, no_email):
     "/api/v1/auth/logout", headers={"Origin": "https://evil.example"}
   )
   assert response.status_code == 403
+
+
+@pytest.mark.parametrize(
+  ("origin", "status"),
+  [
+    ("https://api.example", 200),
+    ("http://localhost:5173", 200),
+    ("http://localhost:9999", 403),
+    ("null", 403),
+  ],
+)
+def test_cookie_post_from_the_website_is_accepted(
+  client, session, no_email, monkeypatch, origin, status
+):
+  monkeypatch.setattr(settings, "app_public_url", "https://api.example")
+  monkeypatch.setattr(settings, "google_post_login_redirect", "http://localhost:5173")
+  register(client)
+  _verified_user(session)
+  login(client)
+  response = client.post("/api/v1/auth/logout", headers={"Origin": origin})
+  assert response.status_code == status
