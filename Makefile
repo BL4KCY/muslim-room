@@ -36,3 +36,9 @@ all:
 
 stop:
 	@tmux kill-session -t =muslim
+
+start_fresh:
+	@docker exec -it postgres psql -U postgres -d postgres -c "DROP SCHEMA public CASCADE; CREATE SCHEMA public; GRANT ALL ON SCHEMA public TO postgres; GRANT ALL ON SCHEMA public TO public;"
+	@rm -f migrations/versions/*.py
+	@uv run alembic revision --autogenerate -m "initial schema"
+	@uv run alembic upgrade head
