@@ -85,8 +85,12 @@ def create_app():
     if app_settings.auth_cookie_name not in request.cookies:
       return await call_next(request)
     origin = request.headers.get("origin")
-    expected_host = urlparse(app_settings.app_public_url).netloc
-    if origin and urlparse(origin).netloc != expected_host:
+    # Our own address, and the website when it runs on another one.
+    trusted_hosts = {
+      urlparse(app_settings.app_public_url).netloc,
+      urlparse(app_settings.google_post_login_redirect).netloc,
+    }
+    if origin and urlparse(origin).netloc not in trusted_hosts:
       return JSONResponse(
         status_code=403, content={"detail": "cross-origin request rejected"}
       )

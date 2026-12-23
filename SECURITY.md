@@ -27,7 +27,7 @@ permission tests in `tests/test_playlists.py`, `tests/test_trackvote.py` and
 | Fake accounts | Email verification; the client cannot choose the join method; 5 registrations/min per IP | Nothing stops disposable email addresses. |
 | Account takeover through Google | OAuth `state` checked; only emails Google marks as verified; the mobile app gets a one-time code (60 s) that only works with its PKCE secret, and only through one fixed app link | Accounts are matched by email, not by Google's user ID. Linking by provider ID is still to do. |
 | Flooding | 300 requests/min per user; 60 messages per 10 s per socket; stricter limits on auth routes | No global limit for anonymous traffic, and no protection from a large DDoS: that belongs in a reverse proxy or CDN. `/ws/echo` needs no login. |
-| CSRF | `SameSite=Lax` cookies; requests with cookies from another origin are refused; CORS allow-list | Requests without an `Origin` header are accepted. |
+| CSRF | `SameSite=Lax` cookies; requests with cookies are refused unless they come from the backend or website address; CORS allow-list | Requests without an `Origin` header are accepted. |
 | XSS | Tokens never stored in `localStorage`; React escapes output | A script injected in the web app could still act as the user while the page is open. |
 | SQL injection | All queries go through SQLModel parameters | None known. |
 | Reading traffic | `Secure` cookies | HTTPS must be provided by the deployment. Plain HTTP is for local development only. |
