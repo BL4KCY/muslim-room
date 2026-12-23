@@ -151,6 +151,11 @@ export const CommunityScreen: React.FC<CommunityScreenProps> = ({
 
   // Create Circle Modal state
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
+  // Shown inside the create sheet: the screen toast is hidden behind the Modal.
+  const [createError, setCreateError] = useState<string | null>(null);
+  useEffect(() => {
+    setCreateError(null);
+  }, [isCreateModalOpen]);
   const [newRoomName, setNewRoomName] = useState('');
   const [newRoomVisibility, setNewRoomVisibility] =
     useState<TrackVoteVisibility>('public');
@@ -716,7 +721,7 @@ export const CommunityScreen: React.FC<CommunityScreenProps> = ({
         !isValidBeaconNumber(beaconMajor) ||
         !isValidBeaconNumber(beaconMinor))
     ) {
-      showToast(
+      setCreateError(
         lang === 'ar'
           ? 'بيانات الإشارة غير صحيحة (UUID، من 0 إلى 65535)'
           : 'Invalid iBeacon: check the UUID and major/minor (0–65535).'
@@ -724,6 +729,7 @@ export const CommunityScreen: React.FC<CommunityScreenProps> = ({
       return;
     }
 
+    setCreateError(null);
     setIsCreatingRoom(true);
     try {
       let detail = await createVoteEventMobile({
@@ -765,8 +771,14 @@ export const CommunityScreen: React.FC<CommunityScreenProps> = ({
       await loadEventsList(true);
       applyOpenedDetail(detail, true);
     } catch (err) {
-      showToast(
-        err instanceof Error
+      const isBeaconTaken =
+        useBeacon && err instanceof MobileApiError && err.status === 409;
+      setCreateError(
+        isBeaconTaken
+          ? lang === 'ar'
+            ? 'هذه الإشارة مستخدمة في مجلس آخر. غيّر Major أو Minor.'
+            : 'This beacon is already used by another Majlis. Change the Major or Minor.'
+          : err instanceof Error
           ? err.message
           : lang === 'ar'
             ? 'تعذر إنشاء الحلقة'
@@ -3087,6 +3099,12 @@ export const CommunityScreen: React.FC<CommunityScreenProps> = ({
                 )}
               </View>
 
+              {createError && (
+                <View style={styles.createErrorBox} accessibilityRole="alert">
+                  <Text style={styles.createErrorText}>{createError}</Text>
+                </View>
+              )}
+
               <TouchableOpacity
                 style={styles.primaryActionButton}
                 disabled={isCreatingRoom}
@@ -3137,6 +3155,20 @@ const styles = StyleSheet.create({
   },
   alignLtrText: {
     textAlign: 'left',
+  },
+  createErrorBox: {
+    backgroundColor: 'rgba(224, 109, 109, 0.14)',
+    borderColor: '#E06D6D',
+    borderWidth: 1,
+    borderRadius: 12,
+    padding: 10,
+    marginBottom: 10,
+  },
+  createErrorText: {
+    fontFamily: FONTS.tajawal,
+    fontSize: 12.5,
+    color: '#F2A0A0',
+    textAlign: 'center',
   },
   toastBanner: {
     marginHorizontal: 18,
