@@ -35,7 +35,8 @@ all:
 	@./frontend/run-all.sh
 
 stop:
-	@tmux kill-session -t =muslim
+	@-tmux kill-session -t =muslim
+	@-tailscale serve --https=443 off
 
 start_fresh:
 	@docker exec -it postgres psql -U postgres -d postgres -c "DROP SCHEMA public CASCADE; CREATE SCHEMA public; GRANT ALL ON SCHEMA public TO postgres; GRANT ALL ON SCHEMA public TO public;"
@@ -43,8 +44,18 @@ start_fresh:
 	@uv run alembic revision --autogenerate -m "initial schema"
 	@uv run alembic upgrade head
 
+.PHONY: phone public apk apk-public
+# Everything on your Tailscale address, for your own devices
 phone:
 	@bash scripts/phone.sh
-.PHONY: phone apk
+
+# The same, open to the internet until `make stop`
+public:
+	@bash scripts/phone.sh public
+
 apk:
 	@bash scripts/apk.sh
+
+# Standalone app that works without Tailscale
+apk-public:
+	@bash scripts/apk.sh public

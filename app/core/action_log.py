@@ -109,7 +109,8 @@ def setup_action_log() -> None:
   if sys.stderr.isatty():
     handler.setFormatter(TerminalFormatter())
     # It would repeat every request.
-    logging.getLogger("uvicorn.access").disabled = True
+    # A filter, because uvicorn can enable its logger again after this.
+    logging.getLogger("uvicorn.access").addFilter(lambda record: False)
     logging.getLogger("uvicorn.error").addFilter(HideSocketNoise())
   else:
     handler.setFormatter(logging.Formatter("%(message)s"))
