@@ -1,4 +1,7 @@
-<h1 align="center">Muslim Room</h1>
+<h1 align="center">
+  <img src="docs/logo.png" width="72" height="72" align="center" alt="">
+  &nbsp;Muslim Room
+</h1>
 
 <p align="center">
   <img src="https://img.shields.io/badge/Python_3.14-3776AB?style=for-the-badge&logo=python&logoColor=white" alt="Python 3.14">
