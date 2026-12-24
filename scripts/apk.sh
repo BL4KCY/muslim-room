@@ -5,6 +5,10 @@
 # Needs JDK 17 (mise install java@zulu-17) and the Android SDK in ~/Android/Sdk.
 set -euo pipefail
 cd "$(dirname "$0")/../frontend/mobile"
+if [ "$(id -u)" = 0 ]; then
+  echo "Run this without sudo: root-owned files break the next build."
+  exit 1
+fi
 MODE="${1:-dev}"
 
 JAVA_HOME="${JAVA_HOME:-$(mise where java@zulu-17)}"

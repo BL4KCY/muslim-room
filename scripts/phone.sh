@@ -5,6 +5,11 @@
 # Each service has its own tmux window. Stop everything with `make stop`.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+
+if [ "$(id -u)" = 0 ]; then
+  echo "Run this without sudo: root-owned files break the next build."
+  exit 1
+fi
 SESSION=muslim
 MODE="${1:-private}"
 
