@@ -37,3 +37,5 @@ migrations/versions/
 .env.sqlite-bak
 # Built app shared by the website (make apk-public)
 frontend/web/public/*.apk
+
+uv.lock
