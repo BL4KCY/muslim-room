@@ -295,7 +295,6 @@ def fresh_action_log(monkeypatch):
   monkeypatch.setattr(action_logger, "handlers", [])
   monkeypatch.setattr(action_logger, "propagate", True)
   monkeypatch.setattr(access, "filters", [])
-  monkeypatch.setattr(access, "disabled", False)
   monkeypatch.setattr(logging.getLogger("uvicorn.error"), "filters", [])
   return access
 
@@ -309,7 +308,8 @@ def test_log_is_json_unless_in_a_terminal(fresh_action_log, monkeypatch, termina
   log_action("refresh_token_reuse", ip="1.2.3.4")
   line = stream.getvalue()
   assert "refresh_token_reuse" in line
-  assert fresh_action_log.disabled is terminal
+  request = logging.LogRecord("uvicorn.access", logging.INFO, "", 0, "", None, None)
+  assert bool(fresh_action_log.filter(request)) is not terminal
   if terminal:
     assert "\x1b[" in line
   else:
