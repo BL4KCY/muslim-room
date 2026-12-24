@@ -221,3 +221,11 @@ More: [security design and known risks](SECURITY.md) ·
 | Google says the app "doesn't comply with OAuth 2.0 policy" | Add the exact callback address from [Optional settings](#optional-settings) |
 | The app only shows the offline screen | Its server isn't running, or the app was built for another address |
 | `EACCES: permission denied` in `frontend/web/.next` | A command was run with `sudo`. Run `sudo rm -rf frontend/web/.next`, then try again without `sudo` |
+
+## Contributors
+
+| Contributor | Role | Main work |
+|---|---|---|
+| [Mustapha Elfersioui](https://github.com/BL4KCY) (@BL4KCY) | Backend: accounts and security | Sign-up, login, Google login, email codes, password reset, sessions, profiles, first database migration setup, iBeacon API, action logs, security fixes, most backend tests, phone and release scripts |
+| [Reda Benmakhlouf](https://github.com/red2i13) (@red2i13) | Backend: live features | Shared playlists, Majlis voting, WebSocket and Redis live updates, free and Pro plans, database migrations, tests for these features |
+| [Ziad EL HACHIMI](https://github.com/sakumo21) (@sakumo21) | Frontend: website and Android app | Design and screens for both apps, connection to the API, offline listening, community and playlist screens, iBeacon detection on the phone |
