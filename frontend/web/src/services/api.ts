@@ -1024,6 +1024,12 @@ export function getWebVoteEvent(eventId: number): Promise<ApiWebVoteEventDetail>
   return webPlaylistRequest<ApiWebVoteEventDetail>('GET', webVoteEventPath(eventId));
 }
 
+export interface ApiWebBeaconInput {
+  uuid: string;
+  major: number;
+  minor: number;
+}
+
 export function createWebVoteEvent(payload: {
   title: string;
   city: WebCity;
@@ -1031,6 +1037,7 @@ export function createWebVoteEvent(payload: {
   ends_at: string | null;
   visibility: WebVoteVisibility;
   vote_license: WebVoteLicense;
+  beacon?: ApiWebBeaconInput;
 }): Promise<ApiWebVoteEventDetail> {
   return webPlaylistRequest<ApiWebVoteEventDetail>('POST', '/trackvote', payload);
 }

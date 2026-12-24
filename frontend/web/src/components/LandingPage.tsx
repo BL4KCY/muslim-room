@@ -65,6 +65,14 @@ import {
   voteWebSuggestion,
 } from '../services/api';
 import {
+  DEFAULT_MAJLIS_BEACON,
+  MajlisBeacon,
+  MajlisBeaconFields,
+  majlisBeaconError,
+  majlisBeaconTakenError,
+  toBeaconInput,
+} from './MajlisBeacon';
+import {
   EMPTY_PLACE_TIME,
   MajlisPlaceTime,
   MajlisPlaceTimeBadges,
@@ -345,6 +353,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({
     useState<WebVoteVisibility>('public');
   const [newVoteLicense, setNewVoteLicense] =
     useState<WebVoteLicense>('everyone');
+  const [newVoteBeacon, setNewVoteBeacon] = useState<MajlisBeacon>(
+    DEFAULT_MAJLIS_BEACON
+  );
+  const [createVoteError, setCreateVoteError] = useState<string | null>(null);
   const [newVoteWithStarter, setNewVoteWithStarter] = useState(true);
   const [newVoteSurahNumber, setNewVoteSurahNumber] = useState<number>(18);
   const [newVoteReciterId, setNewVoteReciterId] = useState<string>(
@@ -898,11 +910,11 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       .replace(/[\u0000-\u001F\u007F]/g, '')
       .trim();
     if (!cleanName) return;
-    const timeError = placeTimeError(newVotePlaceTime, lang);
-    if (timeError) {
-      showWebToast(timeError);
-      return;
-    }
+    const formError =
+      placeTimeError(newVotePlaceTime, lang) ||
+      majlisBeaconError(newVoteBeacon, lang);
+    setCreateVoteError(formError);
+    if (formError) return;
 
     setIsCreatingVoteRoom(true);
     try {
@@ -913,6 +925,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         ends_at: fromLocalInput(newVotePlaceTime.endsAt),
         visibility: newVoteVisibility,
         vote_license: newVoteLicense,
+        beacon: toBeaconInput(newVoteBeacon),
       });
 
       if (newVoteWithStarter) {
@@ -935,6 +948,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       setIsCreateVoteRoomOpen(false);
       setNewVoteRoomName('');
       setNewVotePlaceTime(EMPTY_PLACE_TIME);
+      setNewVoteBeacon(DEFAULT_MAJLIS_BEACON);
       await loadVoteEventsFromBackend(true);
       if (audioRef.current) {
         audioRef.current.pause();
@@ -942,8 +956,14 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       }
       applyWebVoteDetail(detail, true);
     } catch (err) {
-      showWebToast(
-        err instanceof Error ? err.message : 'Failed to create Majlis room.'
+      const isBeaconTaken =
+        newVoteBeacon.enabled && err instanceof WebApiError && err.status === 409;
+      setCreateVoteError(
+        isBeaconTaken
+          ? majlisBeaconTakenError(lang)
+          : err instanceof Error
+            ? err.message
+            : 'Failed to create Majlis room.'
       );
     } finally {
       setIsCreatingVoteRoom(false);
@@ -3210,6 +3230,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   setNewVoteVisibility('public');
                   setNewVoteLicense('everyone');
                   setNewVotePlaceTime(EMPTY_PLACE_TIME);
+                  setNewVoteBeacon(DEFAULT_MAJLIS_BEACON);
+                  setCreateVoteError(null);
                   setIsCreateVoteRoomOpen(true);
                 }}
                 className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-[#D4AF37] hover:bg-[#F0CE63] text-[#061713] font-bold text-xs sm:text-sm shadow-md transition cursor-pointer"
@@ -4467,6 +4489,12 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 </div>
               </div>
 
+              <MajlisBeaconFields
+                lang={lang}
+                value={newVoteBeacon}
+                onChange={setNewVoteBeacon}
+              />
+
               <div className="pt-2 border-t border-white/10 space-y-3">
                 <label className="inline-flex items-center gap-2 text-xs font-bold text-[#EEECE4] cursor-pointer">
                   <input
@@ -4555,6 +4583,12 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   </div>
                 )}
               </div>
+
+              {createVoteError && (
+                <p role="alert" className="text-xs font-bold text-red-300">
+                  {createVoteError}
+                </p>
+              )}
 
               <button
                 type="submit"
