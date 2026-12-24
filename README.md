@@ -222,10 +222,55 @@ More: [security design and known risks](SECURITY.md) ·
 | The app only shows the offline screen | Its server isn't running, or the app was built for another address |
 | `EACCES: permission denied` in `frontend/web/.next` | A command was run with `sudo`. Run `sudo rm -rf frontend/web/.next`, then try again without `sudo` |
 
-## Contributors
+<h2 align="center">✨ Contributors ✨</h2>
 
-| Contributor | Role | Main work |
-|---|---|---|
-| [Mustapha Elfersioui](https://github.com/BL4KCY) (@BL4KCY) | Backend: accounts and security | Sign-up, login, Google login, email codes, password reset, sessions, profiles, first database migration setup, iBeacon API, action logs, security fixes, most backend tests, phone and release scripts |
-| [Reda Benmakhlouf](https://github.com/red2i13) (@red2i13) | Backend: live features | Shared playlists, Majlis voting, WebSocket and Redis live updates, free and Pro plans, database migrations, tests for these features |
-| [Ziad EL HACHIMI](https://github.com/sakumo21) (@sakumo21) | Frontend: website and Android app | Design and screens for both apps, connection to the API, offline listening, community and playlist screens, iBeacon detection on the phone |
+<p align="center">The team behind Muslim Room</p>
+
+<table align="center">
+  <tr>
+    <td align="center" valign="top" width="33%">
+      <a href="https://github.com/BL4KCY"><img src="https://github.com/BL4KCY.png?size=240" width="120" height="120" alt="Mustapha Elfersioui"></a><br>
+      <h3>Mustapha Elfersioui</h3>
+      <a href="https://github.com/BL4KCY"><code>@BL4KCY</code></a><br><br>
+      <img src="https://img.shields.io/badge/Backend-Accounts_and_security-2ea44f?style=flat-square&logo=fastapi&logoColor=white" alt="Backend: Accounts and security">
+    </td>
+    <td align="center" valign="top" width="33%">
+      <a href="https://github.com/red2i13"><img src="https://github.com/red2i13.png?size=240" width="120" height="120" alt="Reda Benmakhlouf"></a><br>
+      <h3>Reda Benmakhlouf</h3>
+      <a href="https://github.com/red2i13"><code>@red2i13</code></a><br><br>
+      <img src="https://img.shields.io/badge/Backend-Live_features-d73a49?style=flat-square&logo=redis&logoColor=white" alt="Backend: Live features">
+    </td>
+    <td align="center" valign="top" width="33%">
+      <a href="https://github.com/sakumo21"><img src="https://github.com/sakumo21.png?size=240" width="120" height="120" alt="Ziad EL HACHIMI"></a><br>
+      <h3>Ziad EL HACHIMI</h3>
+      <a href="https://github.com/sakumo21"><code>@sakumo21</code></a><br><br>
+      <img src="https://img.shields.io/badge/Frontend-Website_and_Android_app-0969da?style=flat-square&logo=react&logoColor=white" alt="Frontend: Website and Android app">
+    </td>
+  </tr>
+  <tr>
+    <td valign="top">
+      🔐 Sign-up, login and Google login<br>
+      ✉️ Email codes and password reset<br>
+      👤 Sessions and user profiles<br>
+      📡 iBeacon API and first migration setup<br>
+      🛡️ Security fixes and action logs<br>
+      🧪 Most backend tests<br>
+      🚀 Phone and release scripts
+    </td>
+    <td valign="top">
+      🎵 Shared playlists<br>
+      🗳️ Majlis voting<br>
+      ⚡ Live updates with WebSocket and Redis<br>
+      ⭐ Free and Pro plans<br>
+      🗄️ Database migrations<br>
+      🧪 Tests for these features
+    </td>
+    <td valign="top">
+      🎨 Design and screens for both apps<br>
+      🔌 Connection to the API<br>
+      📥 Offline listening<br>
+      👥 Community and playlist screens<br>
+      📍 iBeacon detection on the phone
+    </td>
+  </tr>
+</table>
