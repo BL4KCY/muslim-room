@@ -18,6 +18,12 @@ services:
       - pgdata:/var/lib/postgresql/data
     ports:
       - 127.0.0.1:5432:5432
+    # Over TCP: during the first start, the database only listens on a local socket.
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
   redis:
     container_name: redis
     image: redis:8.12-alpine3.23

@@ -59,3 +59,8 @@ apk:
 # Standalone app that works without Tailscale
 apk-public:
 	@bash scripts/apk.sh public
+
+.PHONY: release
+# Publish the built app on GitHub: make release VERSION=v1.0.0
+release:
+	@bash scripts/release.sh "$(VERSION)"
