@@ -8,7 +8,7 @@ from fastapi.security import OAuth2PasswordBearer, SecurityScopes
 from jwt.exceptions import InvalidTokenError
 from pydantic import EmailStr, ValidationError
 from redis_fastapi import AsyncRedisDep
-from sqlmodel import select
+from sqlmodel import func, select
 
 from app.core.config import get_settings
 from app.core.rate_limit import limit_password_attempts, limit_user
@@ -58,7 +58,8 @@ def verification_code_digest(code: str) -> str:
 
 # ****************************| get user by email |****************************#
 def get_user_by_email(email: EmailStr, session: SessionDep) -> User:
-  statement = select(User).where(User.email == email)
+  """Capital letters are ignored: Google and people may write them differently."""
+  statement = select(User).where(func.lower(User.email) == func.lower(email))
   return session.exec(statement).first()
 
 

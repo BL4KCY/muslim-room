@@ -102,7 +102,9 @@ async def check_login(
   # Accept either an email address or a username as the identifier.
   identifier = user_form.username
   # Unknown accounts are limited too, so the limit does not reveal who exists.
-  attempts_key = f"ratelimit:login:{digest(identifier)}"
+  # Emails ignore capital letters, so changing them must not give more attempts.
+  counted = identifier.lower() if "@" in identifier else identifier
+  attempts_key = f"ratelimit:login:{digest(counted)}"
   await limit_password_attempts(redis, attempts_key)
   if "@" in identifier:
     userdb = get_user_by_email(identifier, session)
@@ -239,6 +241,14 @@ async def google_sign_in(
     if not isinstance(created_user, User):
       raise RuntimeError("Google sign-in did not return a user record")
     userdb = created_user
+  elif not userdb.is_verified:
+    # Google proves who owns the email. Whoever signed up here never did, so their
+    # password must not keep working.
+    userdb.is_verified = True
+    userdb.hashed_password = None
+    session.add(userdb)
+    session.commit()
+    await revoke_user_sessions(redis, userdb.id)
   request.state.user_id = userdb.id  # for the action log
   return userdb
 
@@ -302,7 +312,8 @@ async def request_password_reset(
   body: ForgotPasswordRequest, session: SessionDep, redis: AsyncRedisDep
 ) -> None:
   userdb = get_user_by_email(body.email, session)
-  if userdb is None or not userdb.hashed_password:
+  # Google accounts too: this is how they get a password.
+  if userdb is None:
     return
 
   active_key = password_reset_active_key(userdb.id)
@@ -333,7 +344,7 @@ async def reset_password(
   if isinstance(user_id, bytes):
     user_id = user_id.decode()
   userdb = session.get(User, int(user_id))
-  if userdb is None or not userdb.hashed_password:
+  if userdb is None:
     raise HTTPException(
       status.HTTP_400_BAD_REQUEST, detail="invalid or expired reset token"
     )

@@ -1,6 +1,7 @@
 from datetime import UTC, datetime
 
 from pydantic import EmailStr
+from sqlalchemy import Index, text
 from sqlmodel import Field, SQLModel
 
 from app.modules.users.types import City, FullName, JoinMethod, Username
@@ -33,6 +34,9 @@ class UserBase(SQLModel):
 
 
 class User(UserBase, table=True):
+  # One account per email, whatever the capital letters.
+  __table_args__ = (Index("uq_user_email_lower", text("lower(email)"), unique=True),)
+
   id: int | None = Field(None, primary_key=True)
 
   @property
