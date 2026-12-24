@@ -385,6 +385,24 @@ Your database comes from an older set of migrations. If you don't need its data,
 
 </details>
 
+<details>
+<summary><code>could not create unique index "uq_user_email_lower"</code></summary>
+<br>
+
+Two accounts in your database use the same email with different capital letters. List them:
+
+```bash
+docker exec postgres psql -U postgres -c 'SELECT id, username, email FROM "user" WHERE lower(email) IN (SELECT lower(email) FROM "user" GROUP BY 1 HAVING count(*) > 1)'
+```
+
+Delete the one you don't need, then try again. This also deletes its playlists and Majlis:
+
+```bash
+docker exec postgres psql -U postgres -c 'DELETE FROM "user" WHERE id = THE_ID'
+```
+
+</details>
+
 ### Signing in
 
 <details>
